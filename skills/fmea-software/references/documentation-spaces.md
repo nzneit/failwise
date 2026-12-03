@@ -31,7 +31,8 @@ The last section holds what is specific to Confluence, the one platform these ru
 - Keep a running total of the words read. Fetching a body is not reading it. Count a word only when the run reads it. [skill-authored]
 - Measure a page before reading it. Where measuring needs the body, fetch the body to a file and count its words there. That adds nothing to the total. Fetch no body that the yes does not cover, even to measure it. [skill-authored]
 - Read the page whole when the route shows it whole and it has at most about 3,000 words. Then add its words to the total. [skill-authored]
-- Otherwise read it by section. List every heading first. Where the page comes as markup, list the headings from the markup, before any conversion to text. Then read the sections whose headings bear on the checklist. Add only the words of those sections. Record the page as read in part, naming the sections read. [skill-authored]
+- Otherwise read it by section. List every heading first. Never stop before the last heading. When the headings are too many to list, list every top-level heading instead. Where the page comes as markup, list the headings from the markup, before any conversion to text. [skill-authored]
+- Then read the sections whose headings bear on the checklist. Add only the words of those sections. Record the page as read in part, naming the sections read. [skill-authored]
 - At about 40,000 words read, stop and say what was read and what was not. Attended, ask whether to go on; unattended, record the rest as not read. A page left at its headings is not read: record it so, with the reason. [skill-authored]
 - The figures 10, 25, 3,000 and 40,000 are starting values. [skill-authored]
 
