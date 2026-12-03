@@ -21,16 +21,19 @@ The last section holds what is specific to Confluence, the one platform these ru
 - Read titles before bodies, and never ask for every body in a space. Get the titles from a walk down from the homepage, or from a call that returns titles only. Never list a whole space's pages unless the listing can leave the bodies out. [skill-authored]
 - Where the route can search, search the space's titles first for the system's name and aliases. Search too for the checklist items: flows, components, dependencies, SLAs and limits, incidents, postmortems, controls and codebases. A search that returns most of the space has found nothing: narrow it. [skill-authored]
 - Where the route cannot search, walk the titles down from the homepage, and say what the walk could not list. A parent opened only to list its children is not yet read; shortlist it like any other page. [skill-authored]
-- A call that lists children or titles may return no body. Read each page with a call that asks for its body. Record a page as empty only after that read returns no text. [skill-authored]
+- A call that lists children or titles may return no body. Read a page only with a call that asks for its body. Record a page as empty only after that read returns no text. [skill-authored]
 - Read a space of at most 10 pages whole. For a larger space, propose a shortlist of at most 25 pages, each with a one-line reason. Put on it every page whose title bears on the system or a checklist item. Favour overviews of the whole system, and incident and postmortem pages. [skill-authored]
 - Show the titles left out, grouped by branch with counts when there are many. The person adds or drops pages and confirms. [skill-authored]
 
 ## The reading budget
 
-- Read in order of value: the overview, dependencies and their commitments, contracts, controls, then incidents, newest first. A stop then costs least. Where the route can measure a page before reading it, measure first. [skill-authored]
-- Keep a running total of the words read. At about 40,000 words, stop and say what was read and what was not. Attended, ask whether to go on; unattended, record the rest as not read. [skill-authored]
-- For a cut-off or oversized page, list every heading first. Where the page comes as markup, list the headings from the markup, before any conversion to text. Then read the sections whose headings bear on the checklist. Record it as read in part, naming the sections read. [skill-authored]
-- The figures 10, 25 and 40,000 are starting values. [skill-authored]
+- Read in order of value: the overview, dependencies and their commitments, contracts, controls, then incidents, newest first. A stop then costs least. [skill-authored]
+- Keep a running total of the words read. Fetching a body is not reading it. Count a word only when the run reads it. [skill-authored]
+- Measure a page before reading it. Where measuring needs the body, fetch the body to a file and count its words there. That adds nothing to the total. Fetch no body that the yes does not cover, even to measure it. [skill-authored]
+- Read the page whole when the route shows it whole and it has at most about 3,000 words. Then add its words to the total. [skill-authored]
+- Otherwise read it by section. List every heading first. Where the page comes as markup, list the headings from the markup, before any conversion to text. Then read the sections whose headings bear on the checklist. Add only the words of those sections. Record the page as read in part, naming the sections read. [skill-authored]
+- At about 40,000 words read, stop and say what was read and what was not. Attended, ask whether to go on; unattended, record the rest as not read. A page left at its headings is not read: record it so, with the reason. [skill-authored]
+- The figures 10, 25, 3,000 and 40,000 are starting values. [skill-authored]
 
 ## Reading a page
 
