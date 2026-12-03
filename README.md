@@ -75,7 +75,7 @@ When you ask, Claude can create a GitHub issue or Jira work item per action and 
 
 ## What leaves your machine
 
-The analysis runs in your Claude Code session, so what you describe or paste, and every file Claude reads for it, reaches the model under your session's terms; the plugin adds no service. The analysis and the report are files on your disk. Only `track.ts` reaches the network, and only the tracker you named: `plan` and `refresh` read from it, and `apply` writes into it the fields [the tracking page](docs/tracking.md#what-an-item-says) lists, after you agree to its plan. A public or unknown-visibility target needs your explicit agreement, and Claude names the actions on handoff rows first. Redaction is yours: leave out what the tracker must not hold.
+The analysis runs in your Claude Code session, so what you describe or paste, and every file Claude reads for it, reaches the model under your session's terms; the plugin adds no service. With your consent, Claude can read a documentation space, such as a Confluence space, through your session's own tools. It never writes to the space. The analysis and the report are files on your disk. Of the plugin's scripts, only `track.ts` reaches the network, and only the tracker you named: `plan` and `refresh` read from it, and `apply` writes into it the fields [the tracking page](docs/tracking.md#what-an-item-says) lists, after you agree to its plan. A public or unknown-visibility target needs your explicit agreement, and Claude names the actions on handoff rows first. Redaction is yours: leave out what the tracker must not hold.
 
 ## The scripts
 
