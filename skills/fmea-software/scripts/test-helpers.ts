@@ -354,6 +354,7 @@ export const DF3_READINGS: Df3Reading[] = [
     name: "a partial prefix read at subset before the floor", band: 8,
     build: (doc) => {
       doc.functions.push({ id: "fn-2", element: "svc", statement: "settle an authorization", conditions: [], for_whom: "clients" });
+      doc.chains.push({ ...clone(doc.chains[0]), id: "ch-2", function: "fn-2" });
       doc.flows = [namedFlow("flow-1", "internal only: the reconciliation operators", { steps: ["fn-2"], steps_partial: true })];
       doc.chains[0].flows = ["flow-1"];
     },

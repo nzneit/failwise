@@ -30,6 +30,7 @@ The analysis JSON carries the same grammar: a chain's catalog reference stores t
 A tag sits in square brackets at the end of the sentence, bullet or table cell it covers. [skill-authored]
 A statement resting on several records carries several brackets, one per record. [skill-authored]
 A table row's tag sits in its last column, headed `Provenance`. [skill-authored]
+In the design failure catalog, a convention line can mark one cell of a sourced row as the skill's own. [skill-authored]
 Every table in every reference file carries that column, with one exemption named below. [skill-authored]
 Every sentence of prose belongs to exactly one tagged statement. [skill-authored]
 The checker reports a sentence with no tag as untagged. [skill-authored]

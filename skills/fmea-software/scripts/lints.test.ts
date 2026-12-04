@@ -56,6 +56,8 @@ test("MACHINE_RULES lists every rule with its severity, in order", () => {
     ["flow-users-provisional", "warning"],
     ["edge-reliability-unstated", "warning"],
     ["conversion-substitution-unrecorded", "warning"],
+    ["function-without-chain", "warning"],
+    ["chain-without-own-cause", "warning"],
   ]);
 });
 
@@ -728,6 +730,7 @@ test("flow-users-provisional fires while a chain-named flow's users.review is ab
 test("chain-flow-shared-provider is the reviewer rule for a chain naming two flows that share a provider, and no machine lint fires on the pair", () => {
   const doc = readingDoc();
   doc.functions.push({ id: "fn-2", element: "svc", statement: "settle an authorization", conditions: [], for_whom: "clients" });
+  doc.chains.push({ ...clone(doc.chains[0]), id: "ch-2", function: "fn-2" });
   doc.flows = [
     { id: "flow-a", name: "A", value_priority: "High", sources: [{ kind: "document", ref: "flow-notes.md" }], users: { population: "all shoppers", review: { status: "rescored", by: "R. Viewer", date: "2026-10-12" } }, steps: ["fn-1"] },
     { id: "flow-b", name: "B", value_priority: "Medium", sources: [{ kind: "document", ref: "flow-notes.md" }], users: { population: "shoppers who retry", review: { status: "rescored", by: "R. Viewer", date: "2026-10-12" } }, steps: ["fn-1", "fn-2"] },
@@ -1406,4 +1409,111 @@ test("conversion-substitution-unrecorded: a conversion of one chain, and a docum
   assert.deepEqual(fired(single, UNRECORDED), []);
   assert.deepEqual(fired(defaultedDoc(["Imported legacy-rpn-sheet.csv", RATIONALE_1]), UNRECORDED), []);
   assert.deepEqual(unrecordedFields(defaultedDoc([SHEET, RATIONALE_1, CONTROLS_EFFECTS_4])), ["evidence_kind", "typing"], "the same four chains as a conversion read both");
+});
+
+// ---- The two lints of step 4's chain rules: a function no chain names, and a chain whose every
+// cause is the failure mode of a linked chain.
+
+const NO_CHAIN = "function-without-chain";
+const NO_OWN_CAUSE = "chain-without-own-cause";
+
+function noChainMessage(fn: string, element: string): string {
+  return `function ${fn} of element ${element} has no chain, so the analysis holds no failure of it. ` +
+    "Write its chains from the catalog rows, the elicitation questions and the failures the inputs name for its element.";
+}
+
+function noOwnCauseMessage(chain: string, linked: string): string {
+  return `chain ${chain} has no cause of its own: each of its causes is the failure mode of a linked chain (${linked}). ` +
+    "Write the cause that its element adds, such as the design choice that turns the linked failure into this one. " +
+    "If its element adds none, remove the chain: the effects of the linked chain already state this failure.";
+}
+
+test("function-without-chain flags a function no chain names, at /functions/<i>, naming the function and its element", () => {
+  const doc = documentedDoc();
+  doc.functions.push({ id: "fn-2", element: "svc", statement: "settle an authorization", conditions: [], for_whom: "clients" });
+  assert.deepEqual(fired(doc, NO_CHAIN), [{ rule: NO_CHAIN, severity: "warning", pointer: "/functions/1", message: noChainMessage("fn-2", "svc") }]);
+});
+
+test("function-without-chain is silent on a function that has a chain, and on a later function that repeats a chained id", () => {
+  const doc = documentedDoc();
+  assert.deepEqual(fired(doc, NO_CHAIN), []);
+  doc.elements.push(newElement("db"));
+  doc.functions.push({ id: "fn-1", element: "db", statement: "store orders", conditions: [], for_whom: "the service" });
+  assert.deepEqual(fired(doc, NO_CHAIN), []);
+});
+
+test("function-without-chain gives one finding per function by function index, and skips a later function that repeats an id, which function-id-unique reports", () => {
+  const doc = documentedDoc();
+  doc.elements.push(newElement("db"));
+  doc.functions.push(
+    { id: "fn-2", element: "svc", statement: "settle an authorization", conditions: [], for_whom: "clients" },
+    { id: "fn-3", element: "db", statement: "store orders", conditions: [], for_whom: "the service" },
+    { id: "fn-2", element: "db", statement: "store sessions", conditions: [], for_whom: "the service" },
+  );
+  assert.deepEqual(fired(doc, NO_CHAIN).map((l) => [l.pointer, l.message]), [
+    ["/functions/1", noChainMessage("fn-2", "svc")],
+    ["/functions/2", noChainMessage("fn-3", "db")],
+  ]);
+});
+
+test("chain-without-own-cause flags a chain whose one cause is a linked chain's failure mode, at /chains/<i>/causes, naming the linked chain", () => {
+  assert.deepEqual(fired(linkedPair(), NO_OWN_CAUSE), [{ rule: NO_OWN_CAUSE, severity: "warning", pointer: "/chains/0/causes", message: noOwnCauseMessage("ch-1", "ch-2") }]);
+});
+
+test("chain-without-own-cause names each linked chain once, in cause order", () => {
+  const doc = graphDoc({ elements: ["svc", "db", "cache"], edges: [edge("svc", "db"), edge("svc", "cache")],
+    chains: [["ch-1", "svc"], ["ch-2", "db"], ["ch-3", "cache"]], links: [["ch-1", "ch-3"]] });
+  doc.chains[0].causes.push({ text: doc.chains[1].failure_mode, chain: "ch-2", cited_o: citeO(doc.chains[1]) });
+  assert.deepEqual(fired(doc, NO_OWN_CAUSE).map((l) => [l.pointer, l.message]), [["/chains/0/causes", noOwnCauseMessage("ch-1", "ch-3, ch-2")]]);
+  doc.chains[0].causes[1].chain = "ch-3";
+  doc.chains[0].causes[1].cited_o = citeO(doc.chains[2]);
+  assert.deepEqual(fired(doc, NO_OWN_CAUSE).map((l) => l.message), [noOwnCauseMessage("ch-1", "ch-3")]);
+});
+
+test("chain-without-own-cause is silent on a chain with no link, a chain with no cause, and a chain with one linked cause and one of its own", () => {
+  assert.deepEqual(fired(documentedDoc(), NO_OWN_CAUSE), []);
+  const none = linkedPair();
+  none.chains[0].causes = [];
+  assert.deepEqual(fired(none, NO_OWN_CAUSE), []);
+  const own = linkedPair();
+  own.chains[0].causes.push({ text: "the client sets no timeout on the call", origin: "code" });
+  assert.deepEqual(fired(own, NO_OWN_CAUSE), []);
+});
+
+test("chain-without-own-cause is silent on a cascading chain: a trigger that restates its linked cause, or a positive-feedback catalog row", () => {
+  const restated = linkedPair();
+  restated.chains[0].trigger = ` ${restated.chains[0].causes[0].text} `;
+  assert.deepEqual(fired(restated, NO_OWN_CAUSE), []);
+  for (const id of CASCADING_ROWS) {
+    const doc = linkedPair();
+    doc.chains[0].catalog_refs = [{ id, provenance: "skill-authored" }];
+    assert.deepEqual(fired(doc, NO_OWN_CAUSE), [], id);
+  }
+  const notCascading = linkedPair();
+  notCascading.chains[0].catalog_refs = [{ id: "cat-dependency-01", provenance: "skill-authored" }];
+  assert.deepEqual(fired(notCascading, NO_OWN_CAUSE).map((l) => l.message), [noOwnCauseMessage("ch-1", "ch-2")]);
+});
+
+test("chain-without-own-cause counts a cause whose chain does not resolve, or names its own chain, as a cause of the chain's own", () => {
+  const unresolved = linkedPair();
+  unresolved.chains[0].causes[0].chain = "ch-missing";
+  assert.deepEqual(fired(unresolved, NO_OWN_CAUSE), []);
+  const self = linkedPair();
+  self.chains[0].causes[0].chain = "ch-1";
+  assert.deepEqual(fired(self, NO_OWN_CAUSE), []);
+});
+
+test("chain-without-own-cause gives one finding per chain, by chain index", () => {
+  const doc = graphDoc({ elements: ["svc"], chains: [["ch-1", "svc"], ["ch-2", "svc"], ["ch-3", "svc"]], links: [["ch-3", "ch-1"], ["ch-2", "ch-1"]] });
+  assert.deepEqual(fired(doc, NO_OWN_CAUSE).map((l) => [l.pointer, l.message]), [
+    ["/chains/1/causes", noOwnCauseMessage("ch-2", "ch-1")],
+    ["/chains/2/causes", noOwnCauseMessage("ch-3", "ch-1")],
+  ]);
+});
+
+test("neither step 4 lint fires on the golden fixture, whose consumer chain ch-9 carries a design cause of its own beside its link to ch-1", () => {
+  const doc = loadFixture<FmeaDocument>("checkout-service.fmea.json");
+  assert.deepEqual(runLints(doc, [ruleById(NO_CHAIN), ruleById(NO_OWN_CAUSE)]), []);
+  doc.chains[8].causes = doc.chains[8].causes.filter((c) => c.chain !== undefined);
+  assert.deepEqual(fired(doc, NO_OWN_CAUSE).map((l) => [l.pointer, l.message]), [["/chains/8/causes", noOwnCauseMessage("ch-9", "ch-1")]]);
 });

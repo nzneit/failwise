@@ -443,6 +443,37 @@ function flowUsersLint(flow: Flow, index: number, chain: Chain): Lint[] {
     `flow ${flow.id} is named by chain ${chain.id} and its population is not yet re-scored by a named person`)];
 }
 
+// A function that no chain names: the analysis holds no failure of it. A later function of a
+// repeated id is `function-id-unique`'s case and is skipped.
+function functionWithoutChainLints(doc: FmeaDocument): Lint[] {
+  const index = indexDocument(doc);
+  const named = new Set(doc.chains.map((c) => c.function));
+  return doc.functions.flatMap((fn, i) => {
+    if (named.has(fn.id) || index.fn.get(fn.id) !== i) return [];
+    return [lint("function-without-chain", "warning", ptr("functions", i),
+      `function ${fn.id} of element ${fn.element} has no chain, so the analysis holds no failure of it. ` +
+      "Write its chains from the catalog rows, the elicitation questions and the failures the inputs name for its element.")];
+  });
+}
+
+// A chain whose every cause links to another chain adds nothing to the chains it links: its failure
+// is theirs, restated one element up. A cascading or metastable chain is not flagged, because its
+// one cause is the triggering event by rule.
+function chainWithoutOwnCauseLints(doc: FmeaDocument): Lint[] {
+  const index = indexDocument(doc);
+  const providers = new Map<number, number[]>();
+  for (const l of resolvedLinks(doc, index)) providers.set(l.chain, [...(providers.get(l.chain) ?? []), l.provider]);
+  return doc.chains.flatMap((chain, i) => {
+    const linked = providers.get(i) ?? [];
+    if (chain.causes.length === 0 || linked.length !== chain.causes.length || chain.causes.some((c) => isCascading(chain, c))) return [];
+    const ids = [...new Set(linked.map((p) => doc.chains[p].id))].join(", ");
+    return [lint("chain-without-own-cause", "warning", ptr("chains", i, "causes"),
+      `chain ${chain.id} has no cause of its own: each of its causes is the failure mode of a linked chain (${ids}). ` +
+      "Write the cause that its element adds, such as the design choice that turns the linked failure into this one. " +
+      "If its element adds none, remove the chain: the effects of the linked chain already state this failure.")];
+  });
+}
+
 export const MACHINE_RULES: MachineRule[] = [
   {
     // A high Occurrence backed only by judgement is unreviewable unless the row says what sets the failure off.
@@ -707,6 +738,24 @@ export const MACHINE_RULES: MachineRule[] = [
     severity: "warning",
     check(doc) {
       return substitutionLint(doc);
+    },
+  },
+  {
+    // Step 4 enumerates every function of every element; a function no chain names was listed and
+    // then left with no failure analysed, and the reader cannot tell a judgement from an omission.
+    id: "function-without-chain",
+    severity: "warning",
+    check(doc) {
+      return functionWithoutChainLints(doc);
+    },
+  },
+  {
+    // A chain exists on a consumer only when the consumer adds a cause of its own, or fails in a way
+    // the provider's effects do not state; one whose every cause is a link restates its providers.
+    id: "chain-without-own-cause",
+    severity: "warning",
+    check(doc) {
+      return chainWithoutOwnCauseLints(doc);
     },
   },
 ];
