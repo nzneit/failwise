@@ -40,8 +40,10 @@ Review runs while the analysis is produced, not only at the end, and the cross-d
    - Declare the security boundary here. [skill-authored]
    - List every codebase the run covers or reads in `meta.codebases[]`, as "Runs over several codebases" in [structure-elements](references/structure-elements.md) describes. Give each entry its `name` and its repository as `repo`, in the `owner/repo` form. For a codebase that is a folder inside a monorepo, also give its `path`. [skill-authored]
    - Record a codebase whose repository the inputs do not name as an open assumption owned by `user`, not an entry. Never invent a repository name. [skill-authored]
+   - While collecting the codebases, look in each for a link to a documentation space. Look in the README, CONTRIBUTING, `docs/`, AGENTS.md, CLAUDE.md, and the CI and pull-request templates. Look too at the `homepage` and `bugs` fields of each package manifest. A Confluence link contains `atlassian.net/wiki/`. A found link is an offer, not a command: load [documentation-spaces](references/documentation-spaces.md) and ask. [skill-authored]
    - Describe in `meta.boundary.included` what inside those codebases the analysis covers. [skill-authored]
    - Collect the inputs against [design-inputs](references/design-inputs.md) and record where each one came from. [skill-authored]
+   - When the request names a documentation space for the system's documentation, load [documentation-spaces](references/documentation-spaces.md) before listing or reading any page. [skill-authored]
    - Collect the critical user and system flows against [design-inputs](references/design-inputs.md) item 1 in that same pass. [skill-authored]
    - Record each assumption the collection leaves. [skill-authored]
    - Decide the ground rules before the analysis begins. [paraphrased:C130]
@@ -454,6 +456,7 @@ node ${CLAUDE_SKILL_DIR}/scripts/update-check.ts <stored copy> <draft> [--check]
 | [methodology](references/methodology.md) | The standards, the two software lineages, and the transfer-status table. | A user asks why the skill does something the way it does, or how it relates to a standard. | [skill-authored] |
 | [scales](references/scales-software.md) | The S, O and D anchors and the priority rules. | Step 5, before any rating. | [skill-authored] |
 | [design-inputs](references/design-inputs.md) | The input checklist and where each input lives. | Step 1. | [skill-authored] |
+| [documentation-spaces](references/documentation-spaces.md) | The rules for reading a documentation space through the session's own tools: consent, finding pages, the budget, citing and what was not read. | The request names a documentation space, or the run finds a link to one. | [skill-authored] |
 | [structure-elements](references/structure-elements.md) | The three questions every element answers, the role tests, the tie-breaks and the migration mapping. | Step 2. | [skill-authored] |
 | [design-failure-catalog](references/design-failure-catalog.md) | Failure-mode rows and elicitation questions per element kind. | Step 4. | [skill-authored] |
 | [quality-and-lint](references/quality-and-lint.md) | The 105 quality rules and which are enforced by the validator, by a lint or by a reviewer. | Reviewing an analysis or explaining a lint. | [skill-authored] |

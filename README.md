@@ -1,6 +1,6 @@
 # failwise
 
-failwise is a Claude Code plugin that runs a design-side [Failure Mode and Effects Analysis](https://en.wikipedia.org/wiki/Failure_mode_and_effects_analysis) (FMEA) on a software system. You describe the system; Claude works through it with you, writes the analysis as one JSON document, checks and prioritizes it with bundled scripts, and renders a single-file HTML report. Version 0.9.1 is a pre-release: the skill did not pass its own evaluations and tracking has none; see [Status](#status).
+failwise is a Claude Code plugin that runs a design-side [Failure Mode and Effects Analysis](https://en.wikipedia.org/wiki/Failure_mode_and_effects_analysis) (FMEA) on a software system. You describe the system; Claude works through it with you, writes the analysis as one JSON document, checks and prioritizes it with bundled scripts, and renders a single-file HTML report. Version 0.10.0 is a pre-release: the skill did not pass its own evaluations and tracking has none; see [Status](#status).
 
 An FMEA asks what each part of a system must do, how that can fail, what that does to the system and its users, what causes it, and what prevents or detects it today. One failure mode with its effects, causes and controls is one failure chain. Its Severity, Occurrence and Detection ratings, each from 1 to 10, give it a priority that says where to act first. A design-side FMEA examines the design before the incident.
 
@@ -75,7 +75,7 @@ When you ask, Claude can create a GitHub issue or Jira work item per action and 
 
 ## What leaves your machine
 
-The analysis runs in your Claude Code session, so what you describe or paste, and every file Claude reads for it, reaches the model under your session's terms; the plugin adds no service. The analysis and the report are files on your disk. Only `track.ts` reaches the network, and only the tracker you named: `plan` and `refresh` read from it, and `apply` writes into it the fields [the tracking page](docs/tracking.md#what-an-item-says) lists, after you agree to its plan. A public or unknown-visibility target needs your explicit agreement, and Claude names the actions on handoff rows first. Redaction is yours: leave out what the tracker must not hold.
+The analysis runs in your Claude Code session, so what you describe or paste, and every file Claude reads for it, reaches the model under your session's terms; the plugin adds no service. With your consent, Claude can read a documentation space, such as a Confluence space, through your session's own tools. It never writes to the space. The analysis and the report are files on your disk. Of the plugin's scripts, only `track.ts` reaches the network, and only the tracker you named: `plan` and `refresh` read from it, and `apply` writes into it the fields [the tracking page](docs/tracking.md#what-an-item-says) lists, after you agree to its plan. A public or unknown-visibility target needs your explicit agreement, and Claude names the actions on handoff rows first. Redaction is yours: leave out what the tracker must not hold.
 
 ## The scripts
 
