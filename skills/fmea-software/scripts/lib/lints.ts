@@ -452,7 +452,8 @@ function functionWithoutChainLints(doc: FmeaDocument): Lint[] {
     if (named.has(fn.id) || index.fn.get(fn.id) !== i) return [];
     return [lint("function-without-chain", "warning", ptr("functions", i),
       `function ${fn.id} of element ${fn.element} has no chain, so the analysis holds no failure of it. ` +
-      "Write its chains from the catalog rows, the elicitation questions and the failures the inputs name for its element.")];
+      "Write its chains from the catalog rows, the elicitation questions and the failures the inputs name for its element. " +
+      "If none of them is credible as a failure of this function's own, keep this warning and tell the person the reason.")];
   });
 }
 
@@ -470,7 +471,7 @@ function chainWithoutOwnCauseLints(doc: FmeaDocument): Lint[] {
     return [lint("chain-without-own-cause", "warning", ptr("chains", i, "causes"),
       `chain ${chain.id} has no cause of its own: each of its causes is the failure mode of a linked chain (${ids}). ` +
       "Write the cause that its element adds, such as the design choice that turns the linked failure into this one. " +
-      "If its element adds none, remove the chain: the effects of the linked chain already state this failure.")];
+      "If its element adds none, remove the chain when the effects of the linked chain already state this failure, and keep it when they do not.")];
   });
 }
 

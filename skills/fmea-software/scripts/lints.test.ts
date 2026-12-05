@@ -1419,13 +1419,14 @@ const NO_OWN_CAUSE = "chain-without-own-cause";
 
 function noChainMessage(fn: string, element: string): string {
   return `function ${fn} of element ${element} has no chain, so the analysis holds no failure of it. ` +
-    "Write its chains from the catalog rows, the elicitation questions and the failures the inputs name for its element.";
+    "Write its chains from the catalog rows, the elicitation questions and the failures the inputs name for its element. " +
+    "If none of them is credible as a failure of this function's own, keep this warning and tell the person the reason.";
 }
 
 function noOwnCauseMessage(chain: string, linked: string): string {
   return `chain ${chain} has no cause of its own: each of its causes is the failure mode of a linked chain (${linked}). ` +
     "Write the cause that its element adds, such as the design choice that turns the linked failure into this one. " +
-    "If its element adds none, remove the chain: the effects of the linked chain already state this failure.";
+    "If its element adds none, remove the chain when the effects of the linked chain already state this failure, and keep it when they do not.";
 }
 
 test("function-without-chain flags a function no chain names, at /functions/<i>, naming the function and its element", () => {

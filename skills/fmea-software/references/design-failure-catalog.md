@@ -31,6 +31,7 @@ A failure mode is a problem that degrades one or more components or makes them u
 Only the first belongs in this catalog. [skill-authored]
 No closed software failure-mode taxonomy survived verification: the Common Defect Enumeration record and both NASA records that proposed one were refuted. [cites:C101] [cites:C107] [cites:C128]
 So each row carries the source's own terms and no taxonomy label this skill invented, and a chain rewrites the row for its element rather than filing the element under a type. [skill-authored]
+A mode that a convention line marks as this skill's own wording is the one exception. [skill-authored]
 Prune before you apply: Neufelder's procedure is to remove from the list everything the system does not contain, then analyse the specification and design package as a whole against what remains. [paraphrased:C103]
 Her deck rejects the hardware-style pair of modes — the software item fails to execute, the software item terminates — as accounting for under one percent of software failures, and rejects line-by-line analysis because very few failures come down to a single line of code. [paraphrased:C103]
 Nygard's stability chapter in *Release It!* is organised under the section titles Failure Modes, Stopping Crack Propagation and Chain of Failure. [paraphrased:C048]
