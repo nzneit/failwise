@@ -97,7 +97,7 @@ Review runs while the analysis is produced, not only at the end, and the cross-d
    - Write what the element must do, under what conditions, and for whom.
    - Fill each flow's `steps` after this step. `steps` reference functions, and the session resolves the ids from the team's prose, so the human never transcribes opaque ids.
 4. **Failure.** This step produces each function's chains in `chains[]`, with their effects, causes, triggers, flows, links and controls.
-   - First search each codebase the run covers and reads, once, as [codebase-reading](references/codebase-reading.md) says under "In step 4".
+   - When the run reads a codebase, first search each covered codebase it reads, as [codebase-reading](references/codebase-reading.md) says under "In step 4".
    - For each function, write the failure modes, the effects, the causes, and the trigger wherever one can be named.
    - Write the failure mode as one event that a consumer of the function can see at its output.
    - Keep the reason and the result out of the mode. The reason goes in `causes[]`, and the result goes in `effects`.
