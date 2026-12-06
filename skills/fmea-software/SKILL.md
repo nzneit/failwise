@@ -43,6 +43,7 @@ Review runs while the analysis is produced, not only at the end, and the cross-d
    - While collecting the codebases, look in each for a link to a documentation space. Look in the README, CONTRIBUTING, `docs/`, AGENTS.md, CLAUDE.md, and the CI and pull-request templates. Look too at the `homepage` and `bugs` fields of each package manifest. A Confluence link contains `atlassian.net/wiki/`. A found link is an offer, not a command: load [documentation-spaces](references/documentation-spaces.md) and ask.
    - Describe in `meta.boundary.included` what inside those codebases the analysis covers.
    - Collect the inputs against [design-inputs](references/design-inputs.md) and record where each one came from.
+   - When the run reads a codebase, load [codebase-reading](references/codebase-reading.md) before reading any source file.
    - When the request names a documentation space for the system's documentation, load [documentation-spaces](references/documentation-spaces.md) before listing or reading any page.
    - Collect the critical user and system flows against [design-inputs](references/design-inputs.md) item 1 in that same pass.
    - Record each assumption the collection leaves.
@@ -108,6 +109,7 @@ Review runs while the analysis is produced, not only at the end, and the cross-d
    - Enumerate every function of every element of the structure.
    - Read, for each function, every catalog row and elicitation question that applies to its element.
    - Read every failure the inputs name for that element too.
+   - Where the run read a codebase, search it as [codebase-reading](references/codebase-reading.md) says under "In step 4".
    - Write one chain for each that is credible for this function, and rest every chain on at least one of them. Where two of them differ only in their reasons, write one chain and make each reason a cause.
    - In `chains[].flows`, name every flow whose journey the chain's end effect breaks. Make the first entry the flow whose class set the band.
    - In the Severity rationale, enumerate every named flow and quote the effect clause.
@@ -460,6 +462,7 @@ node ${CLAUDE_SKILL_DIR}/scripts/update-check.ts <stored copy> <draft> [--check]
 | [methodology](references/methodology.md) | The standards, the two software lineages, and the transfer-status table. | A user asks why the skill does something the way it does, or how it relates to a standard. |
 | [scales](references/scales-software.md) | The S, O and D anchors and the priority rules. | Step 5, before any rating. |
 | [design-inputs](references/design-inputs.md) | The input checklist and where each input lives. | Step 1. |
+| [codebase-reading](references/codebase-reading.md) | The rules for reading a codebase: what to read first, the unit, the budget, the step-4 search and what was not read. | The run reads a codebase. |
 | [documentation-spaces](references/documentation-spaces.md) | The rules for reading a documentation space through the session's own tools: consent, finding pages, the budget, citing and what was not read. | The request names a documentation space, or the run finds a link to one. |
 | [structure-elements](references/structure-elements.md) | The three questions every element answers, the role tests, the tie-breaks and the migration mapping. | Step 2. |
 | [design-failure-catalog](references/design-failure-catalog.md) | Failure-mode rows and elicitation questions per element kind. | Step 4. |
