@@ -147,7 +147,7 @@ Each place maps to a `sources[].kind` on the element it feeds: `document` for an
 A `repo` source names a repository the run read; a repository the inputs only name is listed in `meta.codebases[]` and is not a source. [skill-authored]
 Where an input is missing and a person supplies it instead, the source kind is `interview` and the person or role is the reference. [skill-authored]
 For documents kept in a documentation space the session reaches through its own tools, load [documentation-spaces](documentation-spaces.md) before reading them. [skill-authored]
-For a repository the run reads, load [codebase-reading](codebase-reading.md) before reading its source files. [skill-authored]
+For a codebase the run reads, load [codebase-reading](codebase-reading.md) before reading its source files. [skill-authored]
 
 ## The non-catalog source rule
 
