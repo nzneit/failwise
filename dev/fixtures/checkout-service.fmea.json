@@ -804,7 +804,7 @@
     {
       "id": "ch-6",
       "function": "fn-api-accept",
-      "failure_mode": "A published response field changes shape and the storefront can no longer read a confirmation",
+      "failure_mode": "A published response field changes shape",
       "effects": {
         "local": "The interface returns a body the storefront's parser rejects.",
         "next_level": "The storefront treats a confirmed order as a failed submission and retries it.",
@@ -1086,6 +1086,10 @@
             "evidence_kind": "observed_incident",
             "evidence_ref": "INC-2026-0314"
           }
+        },
+        {
+          "text": "Checkout confirms an order only on a live authorization decision and has no path that queues the order for later authorization",
+          "origin": "design"
         }
       ],
       "controls": [
@@ -1110,7 +1114,7 @@
         },
         "O": {
           "value": 6,
-          "rationale": "The one cause is ch-1's failure mode, so this row's exposure is ch-1's: ch-1 rates O 6 on observed_incident INC-2026-0314.",
+          "rationale": "The linked cause is ch-1's failure mode, and the design cause holds on every submission, so this row's exposure is ch-1's: ch-1 rates O 6 on observed_incident INC-2026-0314.",
           "evidence_kind": "estimate",
           "review": {
             "status": "provisional"
@@ -1321,6 +1325,6 @@
       }
     ],
     "validated_at": "2026-11-16T17:50:06.714Z",
-    "validator_version": "0.10.0"
+    "validator_version": "0.11.0"
   }
 }

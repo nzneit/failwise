@@ -97,14 +97,18 @@ Review runs while the analysis is produced, not only at the end, and the cross-d
    - Fill each flow's `steps` after this step. `steps` reference functions, and the session resolves the ids from the team's prose, so the human never transcribes opaque ids.
 4. **Failure.** This step produces each function's chains in `chains[]`, with their effects, causes, triggers, flows, links and controls.
    - For each function, write the failure modes, the effects, the causes, and the trigger wherever one can be named.
-   - Write the failure mode as what the function does wrong, and keep the reason out of it.
-   - Put every reason into `causes[]`: a cause names a driver or a mechanism the mode does not state.
+   - Write the failure mode as one event that a consumer of the function can see at its output.
+   - Keep the reason and the result out of the mode. The reason goes in `causes[]`, and the result goes in `effects`.
+   - Two failures of one function are one chain when only their reasons differ. They are two chains when the output fails in a different way. Never join two ways with "or".
+   - The failure of another element is a cause here, linked to that element's chain. It is never this function's mode.
+   - An effect can say that another element's function gives a wrong output. Write a chain on that element when that element adds a cause of its own. Write one also when its output fails in a way that the effect does not state. If neither is true, the effect is enough.
+   - When a cause or an effect says that the failure adds to its own load, write that loop as its own chain.
    - Give a cause its `origin`, specification, design or code, where the inputs show which; otherwise leave it out.
    - Write the effects at three levels: local, next level and end.
    - Enumerate every function of every element of the structure.
    - Read, for each function, every catalog row and elicitation question that applies to its element.
    - Read every failure the inputs name for that element too.
-   - Write one chain for each that is credible for this function, and rest every chain on one of them.
+   - Write one chain for each that is credible for this function, and rest every chain on at least one of them. Where two of them differ only in their reasons, write one chain and make each reason a cause.
    - In `chains[].flows`, name every flow whose journey the chain's end effect breaks. Make the first entry the flow whose class set the band.
    - In the Severity rationale, enumerate every named flow and quote the effect clause.
    - When the flows let a chain name more than one flow, write one assumption into `meta.assumptions[]`, owned by `user`. It states that the named flows' populations are treated as disjoint and their union is not computed. Write it with the ground rules and before any chain row.

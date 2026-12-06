@@ -834,8 +834,9 @@ test("drift: every required list, enum, pattern, format, and minLength in the sc
   // 12 from its two added share assumptions, 2 from the selecting conditions of flow-retry and
   // flow-resume and 7 from ch-5's `rating-provisional` finding in `computed`, less 2 for the `by`
   // and `date` that ch-5's Severity review no longer carries. The total is 1,588 (1,355 from the
-  // golden, 233 from the derivation document), so the floor is 1,532.
-  assert.ok(derived >= 1532, `expected at least 1532 derived violations, ran ${derived}`);
+  // golden, 233 from the derivation document), so the floor is 1,532. The design cause of ch-9
+  // adds 3 from the golden (one required entry, one enum and one minLength), so the floor is 1,535.
+  assert.ok(derived >= 1535, `expected at least 1535 derived violations, ran ${derived}`);
 
   // The `minLength` share keeps its own floor, because it names what went. Deleting `minLength`
   // from `#/$defs/nonEmptyString` in the schema file drops the total to 958 and stops
@@ -859,6 +860,7 @@ test("drift: every required list, enum, pattern, format, and minLength in the sc
   // the golden: 4 from its two added share assumptions (each one's text and owner), 2 from the two
   // selecting conditions and 2 from ch-5's `rating-provisional` finding (its rule and message),
   // less 1 for the `by` that ch-5's Severity review no longer carries. The total and the floor are
-  // 321 (277 from the golden, 44 from the derivation document).
-  assert.ok(minLengthDerived >= 321, `expected at least 321 derived minLength violations, ran ${minLengthDerived}`);
+  // 321 (277 from the golden, 44 from the derivation document). The design cause of ch-9 adds 1
+  // from the golden, its text, so the floor is 322.
+  assert.ok(minLengthDerived >= 322, `expected at least 322 derived minLength violations, ran ${minLengthDerived}`);
 });

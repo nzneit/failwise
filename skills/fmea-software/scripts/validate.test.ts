@@ -61,7 +61,8 @@ test("the checkout fixture holds two codebases, three edges from checkout, and c
   assert.equal(`${ch9.failure_mode}.`, ch1.effects.next_level);
   assert.equal(ch9.effects.end, ch1.effects.end);
   assert.deepEqual(ch9.causes, [{ text: ch1.failure_mode, chain: "ch-1",
-    cited_o: { value: ch1.ratings.O.value, evidence_kind: ch1.ratings.O.evidence_kind, evidence_ref: ch1.ratings.O.evidence_ref } }]);
+    cited_o: { value: ch1.ratings.O.value, evidence_kind: ch1.ratings.O.evidence_kind, evidence_ref: ch1.ratings.O.evidence_ref } },
+  { text: "Checkout confirms an order only on a live authorization decision and has no path that queues the order for later authorization", origin: "design" }]);
   assert.deepEqual((["S", "O", "D"] as const).map((f) => [ch9.ratings[f].value, ch9.ratings[f].evidence_kind, ch9.ratings[f].review.status]),
     [[9, "estimate", "provisional"], [6, "estimate", "provisional"], [3, "estimate", "provisional"]]);
   assert.deepEqual([ch9.actions, ch9.catalog_refs, ch9.priority], [[], [], { value: "H", table: "priority-fmea-software-v1", rpn: 162 }]);
