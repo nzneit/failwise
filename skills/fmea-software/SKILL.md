@@ -40,6 +40,7 @@ Review runs while the analysis is produced, not only at the end, and the cross-d
    - Declare the security boundary here.
    - List every codebase the run covers or reads in `meta.codebases[]`, as "Runs over several codebases" in [structure-elements](references/structure-elements.md) describes. Give each entry its `name` and its repository as `repo`, in the `owner/repo` form. For a codebase that is a folder inside a monorepo, also give its `path`.
    - Record a codebase whose repository the inputs do not name as an open assumption owned by `user`, not an entry. Never invent a repository name.
+   - When the run reads a codebase, load [codebase-reading](references/codebase-reading.md) before reading any source file.
    - While collecting the codebases, look in each for a link to a documentation space. Look in the README, CONTRIBUTING, `docs/`, AGENTS.md, CLAUDE.md, and the CI and pull-request templates. Look too at the `homepage` and `bugs` fields of each package manifest. A Confluence link contains `atlassian.net/wiki/`. A found link is an offer, not a command: load [documentation-spaces](references/documentation-spaces.md) and ask.
    - Describe in `meta.boundary.included` what inside those codebases the analysis covers.
    - Collect the inputs against [design-inputs](references/design-inputs.md) and record where each one came from.
@@ -96,6 +97,7 @@ Review runs while the analysis is produced, not only at the end, and the cross-d
    - Write what the element must do, under what conditions, and for whom.
    - Fill each flow's `steps` after this step. `steps` reference functions, and the session resolves the ids from the team's prose, so the human never transcribes opaque ids.
 4. **Failure.** This step produces each function's chains in `chains[]`, with their effects, causes, triggers, flows, links and controls.
+   - When the run reads a codebase, first search each covered codebase it reads, as [codebase-reading](references/codebase-reading.md) says under "In step 4".
    - For each function, write the failure modes, the effects, the causes, and the trigger wherever one can be named.
    - Write the failure mode as one event that a consumer of the function can see at its output.
    - Keep the reason and the result out of the mode. The reason goes in `causes[]`, and the result goes in `effects`.
@@ -460,6 +462,7 @@ node ${CLAUDE_SKILL_DIR}/scripts/update-check.ts <stored copy> <draft> [--check]
 | [methodology](references/methodology.md) | The standards, the two software lineages, and the transfer-status table. | A user asks why the skill does something the way it does, or how it relates to a standard. |
 | [scales](references/scales-software.md) | The S, O and D anchors and the priority rules. | Step 5, before any rating. |
 | [design-inputs](references/design-inputs.md) | The input checklist and where each input lives. | Step 1. |
+| [codebase-reading](references/codebase-reading.md) | The rules for reading a codebase: flows first, what to read, the budget, the step-4 search and what was not read. | The run reads a codebase. |
 | [documentation-spaces](references/documentation-spaces.md) | The rules for reading a documentation space through the session's own tools: consent, finding pages, the budget, citing and what was not read. | The request names a documentation space, or the run finds a link to one. |
 | [structure-elements](references/structure-elements.md) | The three questions every element answers, the role tests, the tie-breaks and the migration mapping. | Step 2. |
 | [design-failure-catalog](references/design-failure-catalog.md) | Failure-mode rows and elicitation questions per element kind. | Step 4. |

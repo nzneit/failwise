@@ -407,7 +407,7 @@
         },
         "ref": {
           "$ref": "#/$defs/nonEmptyString",
-          "description": "The reference as the source spells it: a document name or path with an optional heading, a repository, a person or role, an incident id, a contract clause. When kind is catalog, the cat-<kind>-<NN> row id; the keyword subset cannot make that conditional, so the reviewer checks it. No URI format is asserted. A repo ref may take the qualified form owner/repo@commit:path with commit a full 40-hex-digit SHA; a run over several codebases uses that form on every repo ref, and the lint repo-ref-form checks that once one repo ref is qualified every repo ref is."
+          "description": "The reference as the source spells it: a document name or path with an optional heading, a repository, a person or role, an incident id, a contract clause. When kind is catalog, the cat-<kind>-<NN> row id; the keyword subset cannot make that conditional, so the reviewer checks it. No URI format is asserted. A repo ref may take the qualified form owner/repo@commit:path with commit a full 40-hex-digit SHA; a run over several codebases uses that form on every repo ref, and the lint repo-ref-form checks that once one repo ref is qualified every repo ref is. A repo ref to a file read in part ends with ', lines' and the ranges read, such as src/a.go, lines 1-140."
         }
       }
     },
