@@ -7,10 +7,10 @@ import { STALE_REASON_ORDER, diffUpdate } from "./lib/update-diff.ts";
 import type { UpdateDiff } from "./lib/update-diff.ts";
 import { legacyIssues } from "./lib/legacy.ts";
 import { loadSchema } from "./lib/schema.ts";
-import type { Cause, Chain, DependencyEdge, Flow, FmeaDocument, StaleReason } from "./lib/types.ts";
+import type { Cause, Chain, DependencyEdge, Flow, FmeaDocument, Fn, StaleReason } from "./lib/types.ts";
 import { SKILL_ROOT, clone, edge, fixturePath, graphDoc, loadFixture, moveEdgesIntoBlocks, newElement, rating, runCli, withTempDir, writeJson } from "./test-helpers.ts";
 
-const EMPTY: UpdateDiff = { edges: [], elements: [], flows: [], reached: [], repointed: [], removedFlows: [], unmarked: [], removedLinks: [], orphans: [], changedProviders: [], order: [] };
+const EMPTY: UpdateDiff = { edges: [], elements: [], functions: [], flows: [], reached: [], repointed: [], removedFlows: [], unmarked: [], removedLinks: [], orphans: [], changedProviders: [], order: [] };
 
 /** The operating document, read to cross-check its precedence sentence against STALE_REASON_ORDER. */
 const skill = readFileSync(join(SKILL_ROOT, "SKILL.md"), "utf8");
@@ -79,6 +79,7 @@ test("diffUpdate: a re-parented consumer marks the provider's chains through the
     ...EMPTY,
     edges: [{ change: "added", from: "api", to: "gw", fields: [] }, { change: "removed", from: "checkout.api", to: "gw", fields: [] }],
     elements: [{ change: "added", id: "api", fields: [] }, { change: "removed", id: "checkout.api", fields: [] }],
+    functions: [{ change: "added", id: "fn-api", fields: [] }, { change: "removed", id: "fn-checkout.api", fields: [] }],
     reached: [{ chainId: "ch-1", index: 0, rule: "edge api to gw changed", reason: "element-changed" }],
     order: ["ch-1"],
   });
@@ -97,6 +98,7 @@ test("diffUpdate: a re-parented provider marks nothing, its new chain is never s
     ...EMPTY,
     edges: [{ change: "added", from: "checkout", to: "gw", fields: [] }, { change: "removed", from: "checkout", to: "checkout.gw", fields: [] }],
     elements: [{ change: "added", id: "gw", fields: [] }, { change: "removed", id: "checkout.gw", fields: [] }],
+    functions: [{ change: "added", id: "fn-gw", fields: [] }, { change: "removed", id: "fn-checkout.gw", fields: [] }],
     removedLinks: [{ chainId: "ch-2", index: 1, cause: 0, removed: "ch-1", candidates: ["ch-3"] }],
   });
 });
@@ -377,13 +379,15 @@ function groundedFlowDoc(): FmeaDocument {
   return doc;
 }
 
-test("stale-reason: a row reached by a flow change accepts flow-changed and every reason above it, and refuses the ones below", () => {
-  for (const [reason, status] of [["element-changed", 0], ["function-changed", 0], ["flow-changed", 0], ["control-removed", 2], ["scales-version", 2]] as const) {
+test("stale-reason: a row reached by a flow change accepts flow-changed only, and refuses every reason above it and below it", () => {
+  for (const [reason, status] of [["element-changed", 2], ["function-changed", 2], ["flow-changed", 0], ["control-removed", 2], ["scales-version", 2]] as const) {
     const copy = groundedFlowDoc();
     const draft = bumped(copy);
     chainOf(draft, "ch-1").stale = { flag: true, reason, since_version: draft.meta.version };
     flowOf(draft, "flow-1").users = { population: "internal only: operators" };
-    assert.equal(runCheck(copy, draft, "--check").status, status, reason);
+    const r = runCheck(copy, draft, "--check");
+    assert.equal(r.status, status, reason);
+    assert.equal(r.stderr.startsWith("error UPDATE_MISMATCH: stale-reason: chain ch-1 is reached by flow flow-1 changed users"), status === 2, `${reason}: ${r.stderr}`);
   }
 });
 
@@ -436,6 +440,246 @@ test("update-check.ts: a flow's users.review change is reported as users.review 
   assert.equal(r.status, 0, r.stderr);
   assert.ok(r.stdout.includes("flows:\n  changed flow-1: users.review\n"), r.stdout);
   assert.ok(r.stdout.includes("stale:\n  none"), r.stdout);
+});
+
+function functionOf(doc: FmeaDocument, id: string): Fn {
+  const f = doc.functions.find((x) => x.id === id);
+  assert.ok(f, `no function ${id}`);
+  return f;
+}
+
+/** checkout and pricing, each with its own function; ch-1 on checkout, ch-2 on pricing. */
+function fnDoc(): FmeaDocument {
+  const doc = graphDoc({ elements: ["checkout", "pricing"], chains: [["ch-1", "checkout"], ["ch-2", "pricing"]] });
+  functionOf(doc, "fn-checkout").conditions = ["under promotion traffic", "for a signed-in shopper"];
+  return doc;
+}
+
+/** The reaches of a diff as chain, rule and reason. */
+function reachOf(diff: UpdateDiff): [string, string, StaleReason][] {
+  return diff.reached.map((r) => [r.chainId, r.rule, r.reason]);
+}
+
+test("diffUpdate: a statement, conditions or for_whom change reaches the function's chains as function-changed and marks no consumer", () => {
+  const copy = graphDoc({ elements: ["checkout", { id: "gw", boundary: "third_party" }], edges: [edge("checkout", "gw")],
+    chains: [["ch-1", "gw"], ["ch-2", "checkout"]], links: [["ch-2", "ch-1"]] });
+  const diff = changed(copy, (d) => { functionOf(d, "fn-gw").statement = "authorize a card"; functionOf(d, "fn-gw").for_whom = "checkout"; });
+  assert.deepEqual(diff, {
+    ...EMPTY,
+    functions: [{ change: "changed", id: "fn-gw", fields: ["statement", "for_whom"] }],
+    reached: [{ chainId: "ch-1", index: 0, rule: "function fn-gw statement, for_whom changed", reason: "function-changed" }],
+    unmarked: [{ chainId: "ch-2", rule: "link /chains/1/causes/0 into ch-1, a row this update marks" }],
+    order: ["ch-1"],
+  });
+  assert.deepEqual(reachOf(changed(fnDoc(), (d) => { functionOf(d, "fn-checkout").conditions.push("during a failover"); })),
+    [["ch-1", "function fn-checkout conditions changed", "function-changed"]]);
+});
+
+test("diffUpdate: a function edit to whitespace only, reordered conditions or a repeated condition is no change (E7)", () => {
+  const diff = changed(fnDoc(), (d) => {
+    const f = functionOf(d, "fn-checkout");
+    f.statement = `  ${f.statement.replace(" ", "\n  ")} `;
+    f.for_whom = `${f.for_whom}\t`;
+    f.conditions = ["for a  signed-in shopper ", "under promotion traffic", "under promotion traffic"];
+  });
+  assert.deepEqual(diff, EMPTY);
+});
+
+test("diffUpdate: conditions compare as a set of whole entries, so one entry is not two entries that join to it", () => {
+  const copy = fnDoc();
+  functionOf(copy, "fn-checkout").conditions = [`a${String.fromCharCode(0)}b`];
+  const diff = changed(copy, (d) => { functionOf(d, "fn-checkout").conditions = ["a", "b"]; });
+  assert.deepEqual(diff.functions, [{ change: "changed", id: "fn-checkout", fields: ["conditions"] }]);
+});
+
+test("diffUpdate: a function added or removed is listed and marks nothing, and a rename is a removal and an addition", () => {
+  const added = changed(fnDoc(), (d) => { d.functions.push({ id: "fn-quote", element: "pricing", statement: "quote a cart", conditions: [], for_whom: "checkout" }); });
+  assert.deepEqual(added, { ...EMPTY, functions: [{ change: "added", id: "fn-quote", fields: [] }] });
+  const copy = fnDoc();
+  copy.functions.push({ id: "fn-quote", element: "pricing", statement: "quote a cart", conditions: [], for_whom: "checkout" });
+  assert.deepEqual(changed(copy, (d) => { d.functions.pop(); }), { ...EMPTY, functions: [{ change: "removed", id: "fn-quote", fields: [] }] });
+  const renamed = changed(fnDoc(), (d) => { functionOf(d, "fn-pricing").id = "fn-price"; chainOf(d, "ch-2").function = "fn-price"; });
+  assert.deepEqual(renamed.functions, [{ change: "added", id: "fn-price", fields: [] }, { change: "removed", id: "fn-pricing", fields: [] }]);
+  assert.deepEqual(reachOf(renamed), [["ch-2", "chain ch-2 is on fn-price in place of fn-pricing", "function-changed"]]);
+});
+
+test("diffUpdate: a chain re-pointed to another function on the same element reaches it as function-changed", () => {
+  const copy = fnDoc();
+  copy.functions.push({ id: "fn-checkout-2", element: "checkout", statement: "confirm an order", conditions: [], for_whom: "shoppers" });
+  const diff = changed(copy, (d) => { chainOf(d, "ch-1").function = "fn-checkout-2"; });
+  assert.deepEqual(diff, { ...EMPTY, reached: [{ chainId: "ch-1", index: 0, rule: "chain ch-1 is on fn-checkout-2 in place of fn-checkout", reason: "function-changed" }], order: ["ch-1"] });
+});
+
+test("diffUpdate: a function moved to another element the draft keeps reaches its chains as element-changed, and so does a chain re-pointed to another element's function (E1)", () => {
+  const moved = changed(fnDoc(), (d) => { functionOf(d, "fn-pricing").element = "checkout"; });
+  assert.deepEqual(moved, { ...EMPTY, reached: [{ chainId: "ch-2", index: 1, rule: "chain ch-2 is on element checkout in place of pricing", reason: "element-changed" }], order: ["ch-2"] });
+  const repointed = changed(fnDoc(), (d) => { chainOf(d, "ch-2").function = "fn-checkout"; });
+  assert.deepEqual(reachOf(repointed), [["ch-2", "chain ch-2 is on element checkout in place of pricing", "element-changed"]]);
+  const both = changed(fnDoc(), (d) => { functionOf(d, "fn-pricing").element = "checkout"; functionOf(d, "fn-pricing").statement = "quote a cart"; });
+  assert.deepEqual(reachOf(both), [["ch-2", "chain ch-2 is on element checkout in place of pricing", "element-changed"]]);
+});
+
+test("diffUpdate: a re-parent that keeps the function's and the chain's ids reaches nothing (E8)", () => {
+  const copy = graphDoc({ elements: ["checkout", "checkout.auth"], chains: [["ch-1", "checkout.auth"]] });
+  const diff = changed(copy, (d) => { d.elements[1] = newElement("auth"); functionOf(d, "fn-checkout.auth").element = "auth"; });
+  assert.deepEqual(diff, { ...EMPTY, elements: [{ change: "added", id: "auth", fields: [] }, { change: "removed", id: "checkout.auth", fields: [] }] });
+  const draft = bumped(copy);
+  draft.elements[1] = newElement("auth");
+  functionOf(draft, "fn-checkout.auth").element = "auth";
+  const r = runCheck(copy, draft, "--check");
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes(NONE("functions") + NONE("flows")), r.stdout);
+  assert.ok(r.stdout.includes(NONE("stale")), r.stdout);
+});
+
+test("diffUpdate: precedence over a function change, element-changed above it and flow-changed below it", () => {
+  const copy = fnDoc();
+  copy.flows = [flow("flow-1")];
+  chainOf(copy, "ch-1").flows = ["flow-1"];
+  const withElement = changed(copy, (d) => { d.elements[0].kind = "datastore"; functionOf(d, "fn-checkout").statement = "take an order"; });
+  assert.deepEqual(reachOf(withElement), [["ch-1", "element checkout kind changed", "element-changed"]]);
+  const withFlow = changed(copy, (d) => { flowOf(d, "flow-1").users = { population: "internal only: operators" }; functionOf(d, "fn-checkout").statement = "take an order"; });
+  assert.deepEqual(reachOf(withFlow), [["ch-1", "function fn-checkout statement changed", "function-changed"]]);
+});
+
+test("update-check.ts prints the functions section after elements and counts the function changes after the element changes", () => {
+  const copy = fnDoc();
+  copy.functions.push({ id: "fn-old", element: "pricing", statement: "quote a cart", conditions: [], for_whom: "checkout" });
+  const draft = clone(copy);
+  functionOf(draft, "fn-checkout").statement = "take an order";
+  draft.functions = draft.functions.filter((f) => f.id !== "fn-old");
+  draft.functions.push({ id: "fn-new", element: "pricing", statement: "quote a cart", conditions: [], for_whom: "checkout" });
+  const r = runCheck(copy, draft);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes(NONE("elements") + "functions:\n  changed fn-checkout: statement\n  added fn-new\n  removed fn-old\n" + NONE("flows")), r.stdout);
+  assert.ok(r.stdout.includes("stale:\n  ch-1: function fn-checkout statement changed\n"), r.stdout);
+  assert.ok(r.stdout.endsWith("\nupdate-check: 0 edge changes, 0 element changes, 3 function changes, 1 stale row, 0 unmarked rows, 0 links into removed chains, 0 outside elements with no consumer, 0 flow changes, 0 chains re-pointed\n"), r.stdout);
+});
+
+test("update-check.ts --check accepts element-changed on a row whose function moved to another kept element, and refuses function-changed there (E1)", () => {
+  const copy = fnDoc();
+  const draft = bumped(copy);
+  functionOf(draft, "fn-pricing").element = "checkout";
+  chainOf(draft, "ch-2").stale = { flag: true, reason: "element-changed", since_version: 2 };
+  const ok = runCheck(copy, draft, "--check");
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.ok(ok.stdout.includes("stale:\n  ch-2: chain ch-2 is on element checkout in place of pricing\n"), ok.stdout);
+  chainOf(draft, "ch-2").stale.reason = "function-changed";
+  const refused = runCheck(copy, draft, "--check");
+  assert.equal(refused.status, 2, refused.stdout);
+  assert.equal(refused.stderr, "error UPDATE_MISMATCH: stale-reason: chain ch-2 is reached by chain ch-2 is on element checkout in place of pricing but its stale.reason is function-changed at /chains/1/stale/reason\n");
+});
+
+test("stale-reason: a row reached by a flow change that states function-changed is refused, naming its function as unchanged", () => {
+  const copy = groundedFlowDoc();
+  const draft = bumped(copy);
+  flowOf(draft, "flow-1").users = { population: "internal only: operators" };
+  chainOf(draft, "ch-1").stale = { flag: true, reason: "function-changed", since_version: 2 };
+  const r = runCheck(copy, draft, "--check");
+  assert.equal(r.status, 2, r.stdout);
+  assert.equal(r.stderr, "error UPDATE_MISMATCH: stale-reason: chain ch-1 is reached by flow flow-1 changed users but its stale.reason is function-changed: function fn-checkout is unchanged in the draft at /chains/0/stale/reason\n");
+});
+
+test("stale-reason: a row the stored copy flags with a reason above the reach must keep that reason, and one flagged below it takes the reach", () => {
+  for (const [kept, stated, status] of [
+    ["function-changed", "function-changed", 0], ["function-changed", "flow-changed", 2], ["function-changed", "element-changed", 2],
+    ["control-removed", "flow-changed", 0], ["control-removed", "control-removed", 2],
+  ] as const) {
+    const copy = groundedFlowDoc();
+    chainOf(copy, "ch-1").stale = { flag: true, reason: kept, since_version: 1 };
+    const draft = bumped(copy);
+    flowOf(draft, "flow-1").users = { population: "internal only: operators" };
+    chainOf(draft, "ch-1").stale = { flag: true, reason: stated, since_version: 1 };
+    const r = runCheck(copy, draft, "--check");
+    assert.equal(r.status, status, `${kept} kept, ${stated} stated: ${r.stderr}`);
+  }
+  const copy = groundedFlowDoc();
+  chainOf(copy, "ch-1").stale = { flag: true, reason: "function-changed", since_version: 1 };
+  const draft = bumped(copy);
+  flowOf(draft, "flow-1").users = { population: "internal only: operators" };
+  chainOf(draft, "ch-1").stale = { flag: true, reason: "flow-changed", since_version: 1 };
+  assert.equal(runCheck(copy, draft, "--check").stderr,
+    "error UPDATE_MISMATCH: stale-reason: chain ch-1 is reached by flow flow-1 changed users but its stale.reason is flow-changed where the stored copy records function-changed at /chains/0/stale/reason\n");
+});
+
+test("diffUpdate: a function moved to an element added in this update, its old element kept, reaches its chains as element-changed", () => {
+  const diff = changed(fnDoc(), (d) => { d.elements.push(newElement("pricing.cache", { kind: "datastore" })); functionOf(d, "fn-pricing").element = "pricing.cache"; });
+  assert.deepEqual(diff, {
+    ...EMPTY,
+    elements: [{ change: "added", id: "pricing.cache", fields: [] }],
+    reached: [{ chainId: "ch-2", index: 1, rule: "chain ch-2 is on element pricing.cache in place of pricing", reason: "element-changed" }],
+    order: ["ch-2"],
+  });
+});
+
+test("update-check.ts --check accepts element-changed on a row moved to an added element, and refuses the row unflagged with stale-missing", () => {
+  const copy = fnDoc();
+  const draft = bumped(copy);
+  draft.elements.push(newElement("pricing.cache", { kind: "datastore" }));
+  functionOf(draft, "fn-pricing").element = "pricing.cache";
+  const unflagged = runCheck(copy, draft, "--check");
+  assert.equal(unflagged.status, 2, unflagged.stdout);
+  assert.equal(unflagged.stderr, "error UPDATE_MISMATCH: stale-missing: chain ch-2 is reached by chain ch-2 is on element pricing.cache in place of pricing but its stale.flag is false at /chains/1/stale/flag\n");
+  chainOf(draft, "ch-2").stale = { flag: true, reason: "element-changed", since_version: 2 };
+  const flagged = runCheck(copy, draft, "--check");
+  assert.equal(flagged.status, 0, flagged.stderr);
+});
+
+test("diffUpdate: a chain new in this update on a changed function is not reached", () => {
+  const diff = changed(fnDoc(), (d) => {
+    functionOf(d, "fn-checkout").statement = "take an order";
+    d.chains.push({ ...clone(chainOf(d, "ch-1")), id: "ch-3" });
+  });
+  assert.deepEqual(reachOf(diff), [["ch-1", "function fn-checkout statement changed", "function-changed"]]);
+});
+
+test("stale-reason: a row reached by a flow change that states element-changed is refused, naming its element as unchanged", () => {
+  const copy = groundedFlowDoc();
+  const draft = bumped(copy);
+  flowOf(draft, "flow-1").users = { population: "internal only: operators" };
+  chainOf(draft, "ch-1").stale = { flag: true, reason: "element-changed", since_version: 2 };
+  const r = runCheck(copy, draft, "--check");
+  assert.equal(r.status, 2, r.stdout);
+  assert.equal(r.stderr, "error UPDATE_MISMATCH: stale-reason: chain ch-1 is reached by flow flow-1 changed users but its stale.reason is element-changed: element checkout is unchanged in the draft at /chains/0/stale/reason\n");
+});
+
+test("diffUpdate: a function moved off a removed element onto one the stored copy held, a merge, reaches its chains as element-changed (B)", () => {
+  const diff = changed(fnDoc(), (d) => { d.elements = d.elements.filter((e) => e.id !== "pricing"); functionOf(d, "fn-pricing").element = "checkout"; });
+  assert.deepEqual(diff, {
+    ...EMPTY,
+    elements: [{ change: "removed", id: "pricing", fields: [] }],
+    reached: [{ chainId: "ch-2", index: 1, rule: "chain ch-2 is on element checkout in place of pricing", reason: "element-changed" }],
+    order: ["ch-2"],
+  });
+});
+
+test("update-check.ts --check accepts element-changed on a merged row, and refuses the row unflagged with stale-missing (B)", () => {
+  const copy = fnDoc();
+  const draft = bumped(copy);
+  draft.elements = draft.elements.filter((e) => e.id !== "pricing");
+  functionOf(draft, "fn-pricing").element = "checkout";
+  const unflagged = runCheck(copy, draft, "--check");
+  assert.equal(unflagged.status, 2, unflagged.stdout);
+  assert.equal(unflagged.stderr, "error UPDATE_MISMATCH: stale-missing: chain ch-2 is reached by chain ch-2 is on element checkout in place of pricing but its stale.flag is false at /chains/1/stale/flag\n");
+  chainOf(draft, "ch-2").stale = { flag: true, reason: "element-changed", since_version: 2 };
+  const flagged = runCheck(copy, draft, "--check");
+  assert.equal(flagged.status, 0, flagged.stderr);
+});
+
+test("diffUpdate: a function moved off a removed element onto an added one reaches nothing, a known limit", () => {
+  const diff = changed(fnDoc(), (d) => { d.elements[1] = newElement("quotes"); functionOf(d, "fn-pricing").element = "quotes"; });
+  assert.deepEqual(diff.reached, []);
+});
+
+test("stale-reason: a reached row that states a reason earlier than the one the stored copy records is refused, naming the copy's reason (T1)", () => {
+  const copy = groundedFlowDoc();
+  chainOf(copy, "ch-1").stale = { flag: true, reason: "function-changed", since_version: 1 };
+  const draft = bumped(copy);
+  flowOf(draft, "flow-1").users = { population: "internal only: operators" };
+  chainOf(draft, "ch-1").stale = { flag: true, reason: "element-changed", since_version: 1 };
+  const r = runCheck(copy, draft, "--check");
+  assert.equal(r.status, 2, r.stdout);
+  assert.equal(r.stderr, "error UPDATE_MISMATCH: stale-reason: chain ch-1 is reached by flow flow-1 changed users but its stale.reason is element-changed: element checkout is unchanged in the draft; the stored copy records function-changed at /chains/0/stale/reason\n");
 });
 
 function chainOf(doc: FmeaDocument, id: string): Chain {
@@ -499,11 +743,11 @@ test("update-check.ts prints the diff on the first run and refuses nothing a dra
   const r = runCheck(copy, draft);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stderr, "");
-  assert.equal(r.stdout, "edges:\n  changed checkout to gw: strength\n" + NONE("elements") + NONE("flows") + NONE("chains re-pointed") + NONE("flows removed") +
+  assert.equal(r.stdout, "edges:\n  changed checkout to gw: strength\n" + NONE("elements") + NONE("functions") + NONE("flows") + NONE("chains re-pointed") + NONE("flows removed") +
     "stale:\n  ch-1: edge checkout to gw changed\n  ch-2: link /chains/1/causes/0 into ch-1 across edge checkout to gw\n" +
     NONE("unmarked") + NONE("links into removed chains") + NONE("outside elements with no consumer") +
     "re-rating order:\n  ch-1, ch-2\n" +
-    "update-check: 1 edge change, 0 element changes, 2 stale rows, 0 unmarked rows, 0 links into removed chains, 0 outside elements with no consumer, 0 flow changes, 0 chains re-pointed\n");
+    "update-check: 1 edge change, 0 element changes, 0 function changes, 2 stale rows, 0 unmarked rows, 0 links into removed chains, 0 outside elements with no consumer, 0 flow changes, 0 chains re-pointed\n");
 });
 
 test("update-check.ts --check accepts a draft whose flags the rules reach, and prints the changed-provider section and count", () => {
@@ -511,15 +755,15 @@ test("update-check.ts --check accepts a draft whose flags the rules reach, and p
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stderr, "");
   assert.ok(r.stdout.includes(NONE("outside elements with no consumer") + NONE("consumer causes whose linked chain changed") + "re-rating order:\n  ch-1, ch-2\n"), r.stdout);
-  assert.ok(r.stdout.endsWith(", 0 outside elements with no consumer, 0 flow changes, 0 chains re-pointed, 0 changed providers\n"), r.stdout);
+  assert.ok(r.stdout.endsWith("\nupdate-check: 1 edge change, 0 element changes, 0 function changes, 2 stale rows, 0 unmarked rows, 0 links into removed chains, 0 outside elements with no consumer, 0 flow changes, 0 chains re-pointed, 0 changed providers\n"), r.stdout);
 });
 
 test("update-check.ts given one path as both copy and draft prints every section none, and --check refuses it at /meta/version", () => {
   const path = fixturePath("update", "before.fmea.json");
   const r = runCli("update-check.ts", [path, path]);
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout, ["edges", "elements", "flows", "chains re-pointed", "flows removed", "stale", "unmarked", "links into removed chains", "outside elements with no consumer", "re-rating order"].map(NONE).join("") +
-    "update-check: 0 edge changes, 0 element changes, 0 stale rows, 0 unmarked rows, 0 links into removed chains, 0 outside elements with no consumer, 0 flow changes, 0 chains re-pointed\n");
+  assert.equal(r.stdout, ["edges", "elements", "functions", "flows", "chains re-pointed", "flows removed", "stale", "unmarked", "links into removed chains", "outside elements with no consumer", "re-rating order"].map(NONE).join("") +
+    "update-check: 0 edge changes, 0 element changes, 0 function changes, 0 stale rows, 0 unmarked rows, 0 links into removed chains, 0 outside elements with no consumer, 0 flow changes, 0 chains re-pointed\n");
   const c = runCli("update-check.ts", [path, path, "--check"]);
   assert.equal(c.status, 2);
   assert.equal(c.stderr, "error UPDATE_BASELINE: update-baseline: the draft's meta.version 1 is not 2 as the stored copy's meta.version 1 requires at /meta/version\n");
@@ -538,7 +782,66 @@ const MISMATCHES: (Edit & { name: string; stderr: string })[] = [
     stderr: "error UPDATE_MISMATCH: stale-since-version: chain ch-2 has stale.since_version 1 where 2 is due at /chains/1/stale/since_version\n" },
   { name: "stale-unreached: an element-changed flag new in this version that no rule reaches is refused",
     edit: (d) => { chainOf(d, "ch-3").stale = { flag: true, reason: "element-changed", since_version: 2 }; },
-    stderr: "error UPDATE_MISMATCH: stale-unreached: chain ch-3 is newly flagged element-changed but no rule reaches it at /chains/2/stale/reason\n" },
+    stderr: "error UPDATE_MISMATCH: stale-unreached: chain ch-3 is flagged element-changed, which no rule reaches and the stored copy does not record: element checkout.api is unchanged in the draft at /chains/2/stale/reason\n" },
+  { name: "stale-unreached: a function-changed flag that no rule reaches is refused, naming the row's function as unchanged",
+    edit: (d) => { chainOf(d, "ch-3").stale = { flag: true, reason: "function-changed", since_version: 2 }; },
+    stderr: "error UPDATE_MISMATCH: stale-unreached: chain ch-3 is flagged function-changed, which no rule reaches and the stored copy does not record: function fn-checkout.api is unchanged in the draft at /chains/2/stale/reason\n" },
+  { name: "stale-unreached: a flow-changed flag that no rule reaches is refused, naming the row's flows",
+    edit: (d) => { chainOf(d, "ch-3").stale = { flag: true, reason: "flow-changed", since_version: 2 }; },
+    stderr: "error UPDATE_MISMATCH: stale-unreached: chain ch-3 is flagged flow-changed, which no rule reaches and the stored copy does not record: it names no flow at /chains/2/stale/reason\n" },
+  { name: "stale-unreached: a row the stored copy flags with another reason is refused for a reason no rule reaches, and not called newly flagged",
+    copy: (c) => { chainOf(c, "ch-3").stale = { flag: true, reason: "control-removed", since_version: 1 }; },
+    edit: (d) => { chainOf(d, "ch-3").stale = { flag: true, reason: "function-changed", since_version: 1 }; },
+    stderr: "error UPDATE_MISMATCH: stale-unreached: chain ch-3 is flagged function-changed, which no rule reaches and the stored copy does not record: function fn-checkout.api is unchanged in the draft; the stored copy records control-removed at /chains/2/stale/reason\n" },
+  { name: "stale-unreached: a row kept through a re-parent and flagged element-changed is refused, naming its removed element (C)",
+    edit: (d) => { d.elements[1] = newElement("api"); functionOf(d, "fn-checkout.api").element = "api"; chainOf(d, "ch-3").stale = { flag: true, reason: "element-changed", since_version: 2 }; },
+    stderr: "error UPDATE_MISMATCH: stale-unreached: chain ch-3 is flagged element-changed, which no rule reaches and the stored copy does not record: its element checkout.api in the stored copy is removed in the draft at /chains/2/stale/reason\n" },
+  { name: "stale-unreached: a row that names a function the draft removed is refused, naming the function as not in the draft (S1)",
+    edit: (d) => { d.functions = d.functions.filter((f) => f.id !== "fn-checkout.api"); chainOf(d, "ch-3").stale = { flag: true, reason: "function-changed", since_version: 2 }; },
+    stderr: "error UPDATE_MISMATCH: stale-unreached: chain ch-3 is flagged function-changed, which no rule reaches and the stored copy does not record: function fn-checkout.api is not in the draft at /chains/2/stale/reason\n" },
+  { name: "stale-unreached: the same row flagged element-changed names the missing function, not a placeholder element (S2)",
+    edit: (d) => { d.functions = d.functions.filter((f) => f.id !== "fn-checkout.api"); chainOf(d, "ch-3").stale = { flag: true, reason: "element-changed", since_version: 2 }; },
+    stderr: "error UPDATE_MISMATCH: stale-unreached: chain ch-3 is flagged element-changed, which no rule reaches and the stored copy does not record: function fn-checkout.api is not in the draft at /chains/2/stale/reason\n" },
+  { name: "stale-unreached: a row whose function names an element no document holds is refused, naming that element as not in the draft (S3)",
+    edit: (d) => { functionOf(d, "fn-checkout.api").element = "ghost"; chainOf(d, "ch-3").stale = { flag: true, reason: "element-changed", since_version: 2 }; },
+    stderr: "error UPDATE_MISMATCH: stale-unreached: chain ch-3 is flagged element-changed, which no rule reaches and the stored copy does not record: element ghost is not in the draft at /chains/2/stale/reason\n" },
+  { name: "stale-unreached: a row whose function names, in the stored copy, an element the copy lacks names that element as not in the stored copy",
+    copy: (c) => { functionOf(c, "fn-checkout.api").element = "ghost"; },
+    edit: (d) => { d.elements.push(newElement("ghost")); chainOf(d, "ch-3").stale = { flag: true, reason: "element-changed", since_version: 2 }; },
+    stderr: "error UPDATE_MISMATCH: stale-unreached: chain ch-3 is flagged element-changed, which no rule reaches and the stored copy does not record: element ghost is not in the stored copy at /chains/2/stale/reason\n" },
+  { name: "stale-unreached: a row on a function the stored copy lacks and the draft adds, flagged function-changed, names the function as new",
+    copy: (c) => { chainOf(c, "ch-3").function = "fn-ghost"; },
+    edit: (d) => { d.functions.push({ id: "fn-ghost", element: "checkout.api", statement: "serve requests", conditions: [], for_whom: "clients" }); chainOf(d, "ch-3").stale = { flag: true, reason: "function-changed", since_version: 2 }; },
+    stderr: "error UPDATE_MISMATCH: stale-unreached: chain ch-3 is flagged function-changed, which no rule reaches and the stored copy does not record: function fn-ghost is new in this update at /chains/2/stale/reason\n" },
+  { name: "stale-unreached: a row the stored copy puts on a function the copy lacks, re-pointed and flagged element-changed, names that function as not in the stored copy",
+    copy: (c) => { chainOf(c, "ch-3").function = "fn-ghost"; },
+    edit: (d) => { chainOf(d, "ch-3").function = "fn-checkout.api"; chainOf(d, "ch-3").stale = { flag: true, reason: "element-changed", since_version: 2 }; },
+    stderr: "error UPDATE_MISMATCH: stale-unreached: chain ch-3 is flagged element-changed, which no rule reaches and the stored copy does not record: function fn-ghost is not in the stored copy at /chains/2/stale/reason\n" },
+  { name: "stale-unreached: a row whose function moved off a removed element onto an added one is refused, naming the removed element",
+    edit: (d) => { d.elements[1] = newElement("merged"); functionOf(d, "fn-checkout.api").element = "merged"; chainOf(d, "ch-3").stale = { flag: true, reason: "element-changed", since_version: 2 }; },
+    stderr: "error UPDATE_MISMATCH: stale-unreached: chain ch-3 is flagged element-changed, which no rule reaches and the stored copy does not record: its element checkout.api in the stored copy is removed in the draft at /chains/2/stale/reason\n" },
+  { name: "stale-unreached: a chain new in this update on a changed function, flagged function-changed, is refused as new (D)",
+    edit: (d) => {
+      functionOf(d, "fn-checkout.api").statement = "serve api requests";
+      chainOf(d, "ch-3").stale = { flag: true, reason: "function-changed", since_version: 2 };
+      const fresh = { ...clone(chainOf(d, "ch-3")), id: "ch-4" };
+      delete (fresh as Partial<Chain>).priority;
+      d.chains.push(fresh);
+    },
+    stderr: "error UPDATE_MISMATCH: stale-unreached: chain ch-4 is flagged function-changed, which no rule reaches and the stored copy does not record: chain ch-4 is new in this update at /chains/3/stale/reason\n" },
+  { name: "stale-reason and stale-since-version: a row no rule reaches whose copy reason is moved later and whose since_version moves is refused for both (K)",
+    copy: (c) => { chainOf(c, "ch-3").stale = { flag: true, reason: "function-changed", since_version: 1 }; },
+    edit: (d) => { chainOf(d, "ch-3").stale = { flag: true, reason: "control-removed", since_version: 2 }; },
+    stderr: "error UPDATE_MISMATCH: stale-reason: chain ch-3 is reached by no rule but its stale.reason is control-removed where the stored copy records function-changed at /chains/2/stale/reason\n" +
+      "error UPDATE_MISMATCH: stale-since-version: chain ch-3 has stale.since_version 2 where 1 is due at /chains/2/stale/since_version\n" },
+  { name: "stale-reason: a row no rule reaches whose copy reason element-changed is moved later to function-changed is refused once, by stale-reason",
+    copy: (c) => { chainOf(c, "ch-3").stale = { flag: true, reason: "element-changed", since_version: 1 }; },
+    edit: (d) => { chainOf(d, "ch-3").stale = { flag: true, reason: "function-changed", since_version: 1 }; },
+    stderr: "error UPDATE_MISMATCH: stale-reason: chain ch-3 is reached by no rule but its stale.reason is function-changed where the stored copy records element-changed at /chains/2/stale/reason\n" },
+  { name: "stale-since-version: a row no rule reaches that keeps the copy's reason but moves its since_version is refused",
+    copy: (c) => { chainOf(c, "ch-3").stale = { flag: true, reason: "function-changed", since_version: 1 }; },
+    edit: (d) => { chainOf(d, "ch-3").stale.since_version = 2; },
+    stderr: "error UPDATE_MISMATCH: stale-since-version: chain ch-3 has stale.since_version 2 where 1 is due at /chains/2/stale/since_version\n" },
   { name: "stale-since-version: a row flagged before keeps its own since_version when element-changed replaces function-changed",
     copy: (c) => { c.meta.version = 2; chainOf(c, "ch-1").stale = { flag: true, reason: "function-changed", since_version: 2 }; },
     edit: () => undefined,
@@ -575,6 +878,20 @@ const ACCEPTED: (Edit & { name: string })[] = [
   { name: "a row flagged before, with element-changed in place of function-changed, keeps its own since_version",
     copy: (c) => { c.meta.version = 2; chainOf(c, "ch-1").stale = { flag: true, reason: "function-changed", since_version: 2 }; },
     edit: (d) => { chainOf(d, "ch-1").stale.since_version = 2; } },
+  { name: "control-removed on a row no rule reaches, which --check leaves unchecked",
+    edit: (d) => { chainOf(d, "ch-3").stale = { flag: true, reason: "control-removed", since_version: 2 }; } },
+  { name: "a row no rule reaches whose copy reason scales-version gives way to the earlier control-removed, which --check leaves unchecked",
+    copy: (c) => { chainOf(c, "ch-3").stale = { flag: true, reason: "scales-version", since_version: 1 }; },
+    edit: (d) => { chainOf(d, "ch-3").stale = { flag: true, reason: "control-removed", since_version: 1 }; } },
+  { name: "a row kept through a re-parent that carries the function-changed flag and since_version the stored copy records (S9)",
+    copy: (c) => { chainOf(c, "ch-3").stale = { flag: true, reason: "function-changed", since_version: 1 }; },
+    edit: (d) => { d.elements[1] = newElement("api"); functionOf(d, "fn-checkout.api").element = "api"; } },
+  { name: "a row no rule reaches that keeps the function-changed flag the stored copy records",
+    copy: (c) => { chainOf(c, "ch-3").stale = { flag: true, reason: "function-changed", since_version: 1 }; },
+    edit: (d) => { chainOf(d, "ch-3").stale = { flag: true, reason: "function-changed", since_version: 1 }; } },
+  { name: "a row no rule reaches that keeps the flow-changed flag the stored copy records",
+    copy: (c) => { chainOf(c, "ch-3").stale = { flag: true, reason: "flow-changed", since_version: 1 }; },
+    edit: (d) => { chainOf(d, "ch-3").stale = { flag: true, reason: "flow-changed", since_version: 1 }; } },
   { name: "a reached row cleared in the same session is accepted by its clearing history entry",
     edit: (d) => { const c = chainOf(d, "ch-2"); c.stale = { flag: false }; c.history.push({ version: 2, date: "2026-10-08", change: "stale flag cleared; since_version 2" }); } },
   { name: "a rating changed outside the stale set is accepted with a history entry at the draft's version",
@@ -745,17 +1062,36 @@ test("update-check.ts refuses a wrong argument count or extension with USAGE, ex
   });
 });
 
-test("update-check.ts --check exits 0 on update/before.fmea.json against a draft with the gateway edge weak and expected-stale.json's flags", () => {
-  const copy = loadFixture<FmeaDocument>("update", "before.fmea.json");
+/** update/before.fmea.json one version on, with the gateway edge weak and expected-stale.json's flags; `bind`
+ *  also adds to fn-auth-session the condition that binds its token to the client fingerprint. */
+function fixtureDraft(copy: FmeaDocument, bind: boolean): FmeaDocument {
   const draft = bumped(copy);
   edgeOf(draft, "checkout", "checkout.payment-gateway").strength = "weak";
+  if (bind) functionOf(draft, "fn-auth-session").conditions.push("only from the client fingerprint recorded when the token was issued");
   const expected = loadFixture<{ stale: Record<string, StaleReason> }>("update", "expected-stale.json");
   for (const [id, reason] of Object.entries(expected.stale)) chainOf(draft, id).stale = { flag: true, reason, since_version: 2 };
-  const r = runCheck(copy, draft, "--check");
+  return draft;
+}
+
+test("update-check.ts --check exits 0 on update/before.fmea.json against a draft with the gateway edge weak, fn-auth-session's conditions changed and expected-stale.json's flags", () => {
+  const copy = loadFixture<FmeaDocument>("update", "before.fmea.json");
+  const r = runCheck(copy, fixtureDraft(copy, true), "--check");
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stderr, "");
-  assert.equal(r.stdout, "edges:\n  changed checkout to checkout.payment-gateway: strength\n" + NONE("elements") + NONE("flows") + NONE("chains re-pointed") + NONE("flows removed") +
-    "stale:\n  ch-1: edge checkout to checkout.payment-gateway changed\n" + NONE("unmarked") + NONE("links into removed chains") +
+  assert.equal(r.stdout, "edges:\n  changed checkout to checkout.payment-gateway: strength\n" + NONE("elements") + "functions:\n  changed fn-auth-session: conditions\n" +
+    NONE("flows") + NONE("chains re-pointed") + NONE("flows removed") +
+    "stale:\n  ch-1: edge checkout to checkout.payment-gateway changed\n  ch-2: function fn-auth-session conditions changed\n" + NONE("unmarked") + NONE("links into removed chains") +
     NONE("outside elements with no consumer") + NONE("consumer causes whose linked chain changed") + "re-rating order:\n  ch-1, ch-2, ch-4\n" +
-    "update-check: 1 edge change, 0 element changes, 1 stale row, 0 unmarked rows, 0 links into removed chains, 0 outside elements with no consumer, 0 flow changes, 0 chains re-pointed, 0 changed providers\n");
+    "update-check: 1 edge change, 0 element changes, 1 function change, 2 stale rows, 0 unmarked rows, 0 links into removed chains, 0 outside elements with no consumer, 0 flow changes, 0 chains re-pointed, 0 changed providers\n");
+});
+
+// The regression test for a draft that claims a function change it never made: no rule reaches ch-2
+// (only the gateway edge changed, ch-2 is not on the gateway and links across no changed edge), the
+// stored copy flags no row, so stale-unreached refuses its function-changed.
+test("update-check.ts --check refuses the same draft with fn-auth-session unchanged, naming ch-2's function as unchanged", () => {
+  const copy = loadFixture<FmeaDocument>("update", "before.fmea.json");
+  const r = runCheck(copy, fixtureDraft(copy, false), "--check");
+  assert.equal(r.status, 2, r.stdout);
+  assert.ok(r.stdout.includes(NONE("functions")), r.stdout);
+  assert.equal(r.stderr, "error UPDATE_MISMATCH: stale-unreached: chain ch-2 is flagged function-changed, which no rule reaches and the stored copy does not record: function fn-auth-session is unchanged in the draft at /chains/1/stale/reason\n");
 });

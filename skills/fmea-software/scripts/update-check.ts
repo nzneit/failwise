@@ -1,19 +1,19 @@
 // update-check.ts <stored copy> <draft> [--check]
 // Reads the copy of the analysis an update set aside before its first change, and the draft it is
-// writing, and prints the structural diff: the edge, element and flow changes, the chains re-pointed
-// to another flow, the flows removed, each with the rows that still name it and the flows they could
-// name instead, the rows a rule reaches with each row's rule, the rows left unmarked by rule, the
-// links into removed chains, the outside elements left with no consumer and the order to re-rate in.
-// With --check it also prints the consumer causes whose linked chain changed, and refuses with
-// UPDATE_MISMATCH a draft whose stale flags, ratings outside the stale set, links into removed
+// writing, and prints the structural diff: the edge, element, function and flow changes, the chains
+// re-pointed to another flow, the flows removed, each with the rows that still name it and the flows
+// they could name instead, the rows a rule reaches with each row's rule, the rows left unmarked by
+// rule, the links into removed chains, the outside elements left with no consumer and the order to
+// re-rate in. With --check it also prints the consumer causes whose linked chain changed, and refuses
+// with UPDATE_MISMATCH a draft whose stale flags, ratings outside the stale set, links into removed
 // chains or removed flows still named disagree, in which a row names a flow with no source whose
 // kind is not catalog, or in which a rating's rationale changes under the rescored or authored
 // review it kept. A copy that is not the draft's baseline is UPDATE_BASELINE on either run. It
 // runs the legacy gate and the schema on both documents, never the invariants or the priorities,
 // and writes nothing. The draft's schema check exempts a missing priority on a chain the copy
 // lacks, since priority.ts writes that block only after the --check run.
-// Its edges, elements, flows, chains re-pointed, flows removed and stale sections and its last line
-// are the summary the update copies into meta.history.
+// Its edges, elements, functions, flows, chains re-pointed, flows removed and stale sections and its
+// last line are the summary the update copies into meta.history.
 import process from "node:process";
 import type { Issue } from "./lib/codes.ts";
 import type { FmeaDocument } from "./lib/types.ts";
