@@ -1,25 +1,27 @@
-// The structure of an update, computed from the stored copy and the draft: the edge and element
-// changes, the rows they reach, the rows left unmarked, the removed links, the orphans, the re-rated
-// providers and the re-rating order. It shares graph.ts's index and parent walk, and imports no CLI.
+// The structure of an update, computed from the stored copy and the draft: the edge, element and
+// function changes, the rows they reach, the rows left unmarked, the removed links, the orphans,
+// the re-rated providers and the re-rating order. It shares graph.ts's index and parent walk, and
+// imports no CLI.
 import { chainElement, edgeJoins, indexDocument, providerIds, resolvedLinks } from "./graph.ts";
 import type { DocIndex, ResolvedLink } from "./graph.ts";
 import type { Issue } from "./codes.ts";
 import { ptr } from "./pointer.ts";
-import type { Chain, Element, Flow, FlowUsers, FmeaDocument, Rating, RatingReview, Source, StaleReason } from "./types.ts";
+import type { Chain, Element, Flow, FlowUsers, FmeaDocument, Fn, Rating, RatingReview, Source, StaleReason } from "./types.ts";
 
 export type EdgeField = "strength" | "sla" | "limits";
 export type ElementField = "kind" | "boundary" | "security_relevant";
 export type FlowField = "users" | "name" | "value_priority" | "steps" | "steps_partial" | "sources" | "users.review";
+export type FunctionField = "statement" | "conditions" | "for_whom";
 export interface EdgeChange { change: "added" | "removed" | "changed"; from: string; to: string; fields: EdgeField[] }
 export interface ElementChange { change: "added" | "removed" | "changed"; id: string; fields: ElementField[] }
+export interface FunctionChange { change: "added" | "removed" | "changed"; id: string; fields: FunctionField[] }
 export interface FlowChange { change: "added" | "removed" | "changed"; id: string; fields: FlowField[] }
 /** A chain whose `flows[]` set differs between the copy and the draft; `from` and `to` each keep their document's own order. */
 export interface ChainRepoint { chainId: string; index: number; from: string[]; to: string[] }
-/** `index` is the row's index in the draft; `reason` is the lowest-precedence-bar reason this reach
- *  justifies, so a draft may state that reason or anything above it in `STALE_REASON_ORDER`. */
+/** `index` is the row's index in the draft; `reason` is the reason this reach gives the row. */
 export interface ReachedRow { chainId: string; index: number; rule: string; reason: StaleReason }
-/** The one precedence order, highest first: the reason a row states is accepted when its index is at or
- *  below the index of the reach the checker computes, and refused when it sits below that reach. */
+/** The one precedence order, highest first. The stated reason is the reach's reason, or the reason the
+ *  stored copy records on the row when that reason is earlier in the order. */
 export const STALE_REASON_ORDER: readonly StaleReason[] = ["element-changed", "function-changed", "flow-changed", "control-removed", "scales-version"];
 export interface UnmarkedRow { chainId: string; rule: string }
 /** `index` is the consumer's index in the draft. */
@@ -30,10 +32,10 @@ export interface RemovedFlow { flow: string; chains: string[]; candidates: strin
 export interface Orphan { element: string; why: string }
 /** `index` is the consumer's index in the draft. */
 export interface ChangedProvider { chainId: string; index: number; cause: number; provider: string; changed: ("failure_mode" | "O")[] }
-export interface UpdateDiff { edges: EdgeChange[]; elements: ElementChange[]; flows: FlowChange[]; reached: ReachedRow[]; repointed: ChainRepoint[]; removedFlows: RemovedFlow[]; unmarked: UnmarkedRow[]; removedLinks: RemovedLink[]; orphans: Orphan[]; changedProviders: ChangedProvider[]; order: string[] }
+export interface UpdateDiff { edges: EdgeChange[]; elements: ElementChange[]; functions: FunctionChange[]; flows: FlowChange[]; reached: ReachedRow[]; repointed: ChainRepoint[]; removedFlows: RemovedFlow[]; unmarked: UnmarkedRow[]; removedLinks: RemovedLink[]; orphans: Orphan[]; changedProviders: ChangedProvider[]; order: string[] }
 
 interface Pair { copy: FmeaDocument; draft: FmeaDocument; ci: DocIndex; di: DocIndex }
-interface Ctx extends Pair { links: ResolvedLink[]; edges: EdgeChange[]; elements: ElementChange[]; flows: FlowChange[]; repointed: ChainRepoint[] }
+interface Ctx extends Pair { links: ResolvedLink[]; edges: EdgeChange[]; elements: ElementChange[]; functions: FunctionChange[]; flows: FlowChange[]; repointed: ChainRepoint[] }
 type Change = "added" | "removed" | "changed";
 
 function pair(copy: FmeaDocument, draft: FmeaDocument): Pair {
@@ -93,9 +95,38 @@ function diffEdges(copy: FmeaDocument, draft: FmeaDocument): EdgeChange[] {
     .map(({ change, item, fields }) => ({ change, from: item.from, to: item.to, fields }));
 }
 
+/** diffKeyed over items keyed by `id`, each change named by that id. */
+function diffById<F extends string, T extends { readonly id: string } & { readonly [K in F]?: unknown }>(copy: readonly T[], draft: readonly T[], fields: readonly F[], same?: (field: F, a: T, b: T) => boolean): { change: Change; id: string; fields: F[] }[] {
+  return diffKeyed(copy, draft, (x) => x.id, fields, same).map(({ change, item, fields: differ }) => ({ change, id: item.id, fields: differ }));
+}
+
 function diffElements(copy: FmeaDocument, draft: FmeaDocument): ElementChange[] {
-  return diffKeyed(copy.elements, draft.elements, (e) => e.id, ["kind", "boundary", "security_relevant"] as const)
-    .map(({ change, item, fields }) => ({ change, id: item.id, fields }));
+  return diffById(copy.elements, draft.elements, ["kind", "boundary", "security_relevant"] as const);
+}
+
+/** A function's text with its ends trimmed and each run of whitespace read as one space. */
+function words(text: string): string {
+  return text.trim().replace(/\s+/g, " ");
+}
+
+/** `conditions` read as a set of entries, each read by `words`: order and repeats do not count. */
+function sameConditions(a: readonly string[], b: readonly string[]): boolean {
+  const before = new Set(a.map(words));
+  const after = new Set(b.map(words));
+  return before.size === after.size && [...before].every((c) => after.has(c));
+}
+
+const FUNCTION_COMPARE: Record<FunctionField, (a: Fn, b: Fn) => boolean> = {
+  statement: (a, b) => words(a.statement) === words(b.statement),
+  conditions: (a, b) => sameConditions(a.conditions, b.conditions),
+  for_whom: (a, b) => words(a.for_whom) === words(b.for_whom),
+};
+
+/** Functions added, changed in `statement`, `conditions` or `for_whom`, and removed, by id; a function
+ *  id is compared byte for byte, so a rename is a removal and an addition. `element` is no field of a
+ *  function change: a move reaches its rows through `markMovedChains`. */
+function diffFunctions(copy: FmeaDocument, draft: FmeaDocument): FunctionChange[] {
+  return diffById(copy.functions, draft.functions, ["statement", "conditions", "for_whom"] as const, (field, a, b) => FUNCTION_COMPARE[field](a, b));
 }
 
 /** The three parts of `users` that feed the Severity denominator; the review block is not one of them.
@@ -141,8 +172,7 @@ const FLOW_FIELDS = ["users", "name", "value_priority", "steps", "steps_partial"
 /** Flows added, changed by field and removed, by id; a clone makes every object distinct, so each
  *  field needs a value compare rather than the engine's `!==`. */
 function diffFlows(copy: FmeaDocument, draft: FmeaDocument): FlowChange[] {
-  return diffKeyed(copy.flows ?? [], draft.flows ?? [], (f) => f.id, FLOW_FIELDS, sameFlowField)
-    .map(({ change, item, fields }) => ({ change, id: item.id, fields }));
+  return diffById(copy.flows ?? [], draft.flows ?? [], FLOW_FIELDS, sameFlowField);
 }
 
 function sortedKey(items: readonly string[]): string {
@@ -190,6 +220,46 @@ function markChangedEdges(ctx: Ctx, mark: Mark): void {
   for (const e of ctx.edges) for (const l of consumerLinks(ctx, e)) {
     mark(l.chain, `link /chains/${l.chain}/causes/${l.cause} into ${ctx.draft.chains[l.provider].id} across edge ${e.from} to ${e.to}`, "element-changed");
   }
+}
+
+/** The draft chains, ascending, whose `function` is `fnId`. */
+function chainsWithFunction(ctx: Pair, fnId: string): number[] {
+  return ctx.draft.chains.flatMap((c, i) => (c.function === fnId ? [i] : []));
+}
+
+/** A changed function reaches each chain on it, and marks no consumer. */
+function markChangedFunctions(ctx: Ctx, mark: Mark): void {
+  for (const f of ctx.functions) if (f.change === "changed") for (const i of chainsWithFunction(ctx, f.id)) mark(i, `function ${f.id} ${f.fields.join(", ")} changed`, "function-changed");
+}
+
+/** The element id function `fnId` names in `doc`, or undefined when no function has that id. */
+function functionElement(doc: FmeaDocument, index: DocIndex, fnId: string): string | undefined {
+  const at = index.fn.get(fnId);
+  return at === undefined ? undefined : doc.functions[at].element;
+}
+
+/** The reach of a kept chain whose element or function differs from the copy's. A row now on another
+ *  element is element-changed when its old element is still in the draft (a move), or when its new
+ *  element was already in the copy (a merge). A row moved off a removed element onto an added one
+ *  reaches nothing: a re-parent is a removed element and a new one, and ids alone cannot tell it from
+ *  a merge onto a new element. A row on another function of the same element is function-changed. */
+function moveReach(ctx: Ctx, i: number): { text: string; reason: StaleReason } | undefined {
+  const at = copyRowIndex(ctx, i);
+  if (at === undefined) return undefined;
+  const c = ctx.draft.chains[i];
+  const was = ctx.copy.chains[at].function;
+  const from = functionElement(ctx.copy, ctx.ci, was);
+  const to = functionElement(ctx.draft, ctx.di, c.function);
+  if (from === undefined || to === undefined) return undefined;
+  if (from !== to) return ctx.di.element.has(to) && (ctx.di.element.has(from) || ctx.ci.element.has(to)) ? { text: `chain ${c.id} is on element ${to} in place of ${from}`, reason: "element-changed" } : undefined;
+  return was === c.function ? undefined : { text: `chain ${c.id} is on ${c.function} in place of ${was}`, reason: "function-changed" };
+}
+
+function markMovedChains(ctx: Ctx, mark: Mark): void {
+  ctx.draft.chains.forEach((_, i) => {
+    const r = moveReach(ctx, i);
+    if (r !== undefined) mark(i, r.text, r.reason);
+  });
 }
 
 /** One side of a re-point as printed: its flow ids joined, or `none` for a chain that names no flow. */
@@ -249,6 +319,8 @@ function reachedRows(ctx: Ctx): ReachedRow[] {
   };
   markChangedElements(ctx, mark);
   markChangedEdges(ctx, mark);
+  markMovedChains(ctx, mark);
+  markChangedFunctions(ctx, mark);
   markFlowReaches(ctx, mark);
   return [...rule].sort((a, b) => a[0] - b[0]).map(([index, v]) => ({ chainId: ctx.draft.chains[index].id, index, rule: v.text, reason: v.reason }));
 }
@@ -389,6 +461,7 @@ export function diffUpdate(copy: FmeaDocument, draft: FmeaDocument): UpdateDiff 
     links: resolvedLinks(draft, p.di),
     edges: diffEdges(copy, draft),
     elements: diffElements(copy, draft),
+    functions: diffFunctions(copy, draft),
     flows: diffFlows(copy, draft),
     repointed: repointedChains(copy, draft),
   };
@@ -396,6 +469,7 @@ export function diffUpdate(copy: FmeaDocument, draft: FmeaDocument): UpdateDiff 
   return {
     edges: ctx.edges,
     elements: ctx.elements,
+    functions: ctx.functions,
     flows: ctx.flows,
     reached,
     repointed: ctx.repointed,
@@ -456,35 +530,113 @@ const staleMissing: CheckRule = (ctx, i) => {
   return mismatch("stale-missing", `chain ${c.id} is reached by ${reach.rule} but its stale.flag is false`, ptr("chains", i, "stale", "flag"));
 };
 
-/** The stated reason is accepted when it sits at or above the reach the checker computes in the one
- *  precedence order (`STALE_REASON_ORDER`), and refused when it sits below it. */
+/** `a` comes before `b` in `STALE_REASON_ORDER`. */
+function earlier(a: StaleReason, b: StaleReason): boolean {
+  return STALE_REASON_ORDER.indexOf(a) < STALE_REASON_ORDER.indexOf(b);
+}
+
+/** The reason the stored copy records on draft row `i`, when the copy flags that row. */
+function copyReason(ctx: CheckCtx, i: number): StaleReason | undefined {
+  const before = copyRow(ctx, i);
+  return before?.stale.flag === true ? before.stale.reason : undefined;
+}
+
+/** Why no element or function rule reaches a row the stored copy holds and whose function and element
+ *  the draft holds, when the reason is not that the part is unchanged: the copy's own reference is
+ *  missing, the row's element in the copy is gone from the draft (a re-parent, or a merge onto an
+ *  added element), or its function is new. `was` is the function the copy's row names. */
+function copyCause(ctx: CheckCtx, c: Chain, was: string, reason: StaleReason): string | undefined {
+  const before = functionElement(ctx.copy, ctx.ci, was);
+  if (before !== undefined && !ctx.ci.element.has(before)) return `element ${before} is not in the stored copy`;
+  if (before !== undefined && !ctx.di.element.has(before)) return `its element ${before} in the stored copy is removed in the draft`;
+  if (reason === "function-changed" && !ctx.ci.fn.has(c.function)) return `function ${c.function} is new in this update`;
+  return before === undefined ? `function ${was} is not in the stored copy` : undefined;
+}
+
+/** The flow part of a refusal: the flows the row still names, or that it names none. */
+function flowPart(c: Chain): string {
+  return c.flows !== undefined && c.flows.length > 0 ? `it names the same flows (${c.flows.join(", ")}), and no change to their users or steps reaches it` : "it names no flow";
+}
+
+/** What makes the stated reason one no rule gives the row, for a refusal to name, so that the run
+ *  corrects the document rather than the reason. The draft is read first: the row is new, or names a
+ *  function or element the draft lacks. Then the copy (`copyCause`). Else the part the reason names
+ *  is unchanged in the draft. No missing reference is called unchanged or new. */
+function unchangedPart(ctx: CheckCtx, i: number, reason: StaleReason): string {
+  const c = ctx.draft.chains[i];
+  const at = ctx.ci.chain.get(c.id);
+  if (at === undefined) return `chain ${c.id} is new in this update`;
+  if (reason === "flow-changed") return flowPart(c);
+  const element = functionElement(ctx.draft, ctx.di, c.function);
+  if (element === undefined) return `function ${c.function} is not in the draft`;
+  if (!ctx.di.element.has(element)) return `element ${element} is not in the draft`;
+  const cause = copyCause(ctx, c, ctx.copy.chains[at].function, reason);
+  if (cause !== undefined) return cause;
+  return reason === "element-changed" ? `element ${element} is unchanged in the draft` : `function ${c.function} is unchanged in the draft`;
+}
+
+/** The end of a stale-reason line: for a reason earlier than the one due, what did not change, and
+ *  the stored copy's reason when the copy sets the due reason; for a later one, the copy's reason
+ *  when the copy sets it. */
+function reasonTail(ctx: CheckCtx, i: number, stated: StaleReason, due: StaleReason, reach: StaleReason): string {
+  const records = due === reach ? "" : `the stored copy records ${due}`;
+  if (earlier(stated, due)) return `: ${unchangedPart(ctx, i, stated)}${records === "" ? "" : `; ${records}`}`;
+  return records === "" ? "" : ` where ${records}`;
+}
+
+/** On a row no rule reaches, a stated reason later in `STALE_REASON_ORDER` than the reason the
+ *  stored copy records: no rule moves a reason later. An earlier one is `staleUnreached`'s, or
+ *  unchecked for `control-removed` and `scales-version`. */
+function laterThanCopy(ctx: CheckCtx, i: number): Issue[] {
+  const c = ctx.draft.chains[i];
+  const kept = copyReason(ctx, i);
+  const stated = c.stale.reason;
+  if (kept === undefined || stated === undefined || !earlier(kept, stated)) return [];
+  return mismatch("stale-reason", `chain ${c.id} is reached by no rule but its stale.reason is ${stated} where the stored copy records ${kept}`, ptr("chains", i, "stale", "reason"));
+}
+
+/** The stated reason must equal the reason due: the reach's reason, or the reason the stored copy
+ *  records on the row when that reason is earlier in `STALE_REASON_ORDER`. */
 const staleReason: CheckRule = (ctx, i) => {
   const reach = ctx.reached.get(i);
   const c = ctx.draft.chains[i];
   const stated = c.stale.reason;
-  if (reach === undefined || !c.stale.flag) return [];
-  if (stated === undefined) return mismatch("stale-reason", `chain ${c.id} is reached by ${reach.rule} but its stale.reason is absent`, ptr("chains", i, "stale", "reason"));
-  if (STALE_REASON_ORDER.indexOf(stated) <= STALE_REASON_ORDER.indexOf(reach.reason)) return [];
-  return mismatch("stale-reason", `chain ${c.id} is reached by ${reach.rule} but its stale.reason is ${stated}`, ptr("chains", i, "stale", "reason"));
+  if (!c.stale.flag) return [];
+  if (reach === undefined) return laterThanCopy(ctx, i);
+  const head = `chain ${c.id} is reached by ${reach.rule} but its stale.reason is ${stated ?? "absent"}`;
+  if (stated === undefined) return mismatch("stale-reason", head, ptr("chains", i, "stale", "reason"));
+  const kept = copyReason(ctx, i);
+  const due = kept !== undefined && earlier(kept, reach.reason) ? kept : reach.reason;
+  if (stated === due) return [];
+  return mismatch("stale-reason", `${head}${reasonTail(ctx, i, stated, due, reach.reason)}`, ptr("chains", i, "stale", "reason"));
 };
 
-/** A row flagged in the copy keeps its since_version; a newly flagged row takes the draft's version. */
+/** A row flagged in the copy keeps its since_version, reached or not; a newly flagged row a rule
+ *  reaches takes the draft's version. */
 const staleSinceVersion: CheckRule = (ctx, i) => {
   const c = ctx.draft.chains[i];
-  if (!ctx.reached.has(i) || !c.stale.flag) return [];
   const before = copyRow(ctx, i);
-  const want = before?.stale.flag === true ? before.stale.since_version : ctx.draft.meta.version;
+  const carried = before?.stale.flag === true;
+  if (!c.stale.flag || (!carried && !ctx.reached.has(i))) return [];
+  const want = carried ? before?.stale.since_version : ctx.draft.meta.version;
   const got = c.stale.since_version;
   if (got === want) return [];
   return mismatch("stale-since-version", `chain ${c.id} has stale.since_version ${got ?? "absent"} where ${want ?? "absent"} is due`, ptr("chains", i, "stale", "since_version"));
 };
 
+/** The reasons the diff computes in full; `control-removed` and `scales-version` it does not compute. */
+const COMPUTED_REASONS: readonly StaleReason[] = ["element-changed", "function-changed", "flow-changed"];
+
+/** A row no rule reaches may state a computed reason only when the stored copy records that reason on
+ *  it; a reason later than the copy's is `laterThanCopy`'s. */
 const staleUnreached: CheckRule = (ctx, i) => {
   const c = ctx.draft.chains[i];
-  if (ctx.reached.has(i) || !c.stale.flag || c.stale.reason !== "element-changed") return [];
-  const before = copyRow(ctx, i);
-  if (before?.stale.flag === true && before.stale.reason === "element-changed") return [];
-  return mismatch("stale-unreached", `chain ${c.id} is newly flagged element-changed but no rule reaches it`, ptr("chains", i, "stale", "reason"));
+  const stated = c.stale.reason;
+  if (ctx.reached.has(i) || !c.stale.flag || stated === undefined || !COMPUTED_REASONS.includes(stated)) return [];
+  const kept = copyReason(ctx, i);
+  if (kept === stated || (kept !== undefined && earlier(kept, stated))) return [];
+  const records = kept === undefined ? "" : `; the stored copy records ${kept}`;
+  return mismatch("stale-unreached", `chain ${c.id} is flagged ${stated}, which no rule reaches and the stored copy does not record: ${unchangedPart(ctx, i, stated)}${records}`, ptr("chains", i, "stale", "reason"));
 };
 
 const FACTORS = ["S", "O", "D"] as const;
@@ -594,6 +746,7 @@ export function diffLines(diff: UpdateDiff, check: boolean): string[] {
   const counts = [
     counted(diff.edges.length, "edge change", "edge changes"),
     counted(diff.elements.length, "element change", "element changes"),
+    counted(diff.functions.length, "function change", "function changes"),
     counted(diff.reached.length, "stale row", "stale rows"),
     counted(diff.unmarked.length, "unmarked row", "unmarked rows"),
     counted(diff.removedLinks.length, "link into a removed chain", "links into removed chains"),
@@ -605,6 +758,7 @@ export function diffLines(diff: UpdateDiff, check: boolean): string[] {
   return [
     ...section("edges", diff.edges.map((e) => changeLine(e.change, `${e.from} to ${e.to}`, e.fields))),
     ...section("elements", diff.elements.map((e) => changeLine(e.change, e.id, e.fields))),
+    ...section("functions", diff.functions.map((f) => changeLine(f.change, f.id, f.fields))),
     ...section("flows", diff.flows.map((f) => changeLine(f.change, f.id, f.fields))),
     ...section("chains re-pointed", diff.repointed.map((r) => `${r.chainId}: ${flowList(r.from)} to ${flowList(r.to)}`)),
     ...section("flows removed", diff.removedFlows.map(removedFlowLine)),
