@@ -390,6 +390,9 @@ This mode produces the stored document brought up to the new structure, with its
 - Re-run steps 4 to 6 on stale rows only.
 - Run steps 3 to 6 on each element and function the new structure adds, as in a new analysis.
 - List each one, with its chains, in the update summary.
+- In step 6, give a new proposed action whose `target_date` the inputs do not state the date of this update, not the date in `meta.created`.
+- Write the date of this update to `meta.updated`.
+- Keep the `target_date` of each action the stored document carries.
 - On a `flow-changed` row, re-read S: the Severity rationale naming the chosen flow and quoting the effect clause. Carry its O and D forward unless another rule that fires on the row touches them. This differs from the all-three re-read a `scales-version` bump triggers.
 - Keep each carried-forward rating object as stored, its `rationale` and `review` included.
 - Put the reason a rating is carried forward in `meta.history` or the final message.
