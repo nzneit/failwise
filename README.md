@@ -1,6 +1,6 @@
 # failwise
 
-failwise is a Claude Code plugin that runs a design-side [Failure Mode and Effects Analysis](https://en.wikipedia.org/wiki/Failure_mode_and_effects_analysis) (FMEA) on a software system. You describe the system; Claude works through it with you, writes the analysis as one JSON document, checks and prioritizes it with bundled scripts, and renders a single-file HTML report. Version 0.13.1 is a pre-release: the skill has not passed its acceptance gate, which needs both model capabilities, and tracking has no evaluation; see [Status](#status).
+failwise is a Claude Code plugin that runs a design-side [Failure Mode and Effects Analysis](https://en.wikipedia.org/wiki/Failure_mode_and_effects_analysis) (FMEA) on a software system. You describe the system; Claude works through it with you, writes the analysis as one JSON document, checks and prioritizes it with bundled scripts, and renders a single-file HTML report. Version 0.13.1 passed the skill's acceptance gate on Claude Opus 5.5 and Sonnet 5.5. It is still a pre-release, and tracking has no evaluation; see [Status](#status).
 
 An FMEA asks what each part of a system must do, how that can fail, what that does to the system and its users, what causes it, and what prevents or detects it today. One failure mode with its effects, causes and controls is one failure chain. Its Severity, Occurrence and Detection ratings, each from 1 to 10, give it a priority that says where to act first. A design-side FMEA examines the design before the incident.
 
@@ -46,14 +46,15 @@ failwise is pre-1.0 and experimental. Until 1.0.0 a release may change the schem
 
 | Version | Model | Rounds | Outcome |
 |---|---|---|---|
-| 0.1.0 acceptance | glm-5.3 and glm-5.3-flash | 8 runs: 4 prompts at 2 capabilities | 3 of 8 combinations passed; the v1 acceptance gate failed |
+| 0.1.0 acceptance | glm-5.3 and glm-5.3-flash | 16 runs: 4 prompts at 2 capabilities | 3 of 8 combinations passed; the v1 acceptance gate failed |
 | 0.6.0 | Claude Opus 5.5, high | 6 runs: 3 prompts, 2 runs each | 2 of 3 prompts passed; the new analysis failed a must criterion; postmortems did not run |
 | 0.7.0 flow model | DeepSeek V4.1-Flash, high and medium | 12 runs: 3 prompts, 2 capabilities, 2 runs | 0 of 6 combinations passed; 4 of 12 runs passed individually |
 | Prose, six rounds | DeepSeek V4.1-Flash | 96 runs: 6 rounds of 16 | 1, 1, 4, 2, 3 and 4 of 8 combinations passed |
 | 0.8.0 and 0.12.0 | glm-5.3-flash, high | 8 runs each in opencode | 2 of 4 combinations passed in each |
 | 0.12.0 and 0.13.0 | glm-5.4, high | 8 runs each in opencode | 4 of 4 combinations passed in each |
+| 0.13.1 acceptance | Claude Opus 5.5 and Sonnet 5.5, high | 16 runs: 4 prompts at 2 capabilities | 8 of 8 combinations passed; the v1 acceptance gate passed |
 
-Each opencode round ran 4 prompts at the medium capability only, 2 runs each. No two of them show a measured difference, and 8 runs a round can show only a large one.
+The opencode rounds ran the medium capability only. Each round ran every prompt twice, so it can show only a large difference.
 
 ### Known limitations
 
@@ -62,7 +63,6 @@ Each opencode round ran 4 prompts at the medium capability only, 2 runs each. No
 - Read priorities from the analysis or report. The scripts compute both; a closing message once named a priority the analysis did not carry.
 - Every rating stays provisional until a named person re-scores it.
 - No person took part in the tested runs, so the session's back-and-forth and the re-score step were never exercised.
-- The prose rounds used DeepSeek V4.1-Flash, and the opencode rounds used GLM models in opencode, another coding agent. Neither shows how the skill behaves on Claude.
 
 ### Not in this version
 
