@@ -84,7 +84,11 @@ function edited(description: AdfDoc, { attrs, marks, before, after, inline, para
   return { ...description, content: attrs ? content.map(withAttrs) : content };
 }
 
-const AFTER: AdfNode = { type: "paragraph", content: [{ type: "text", text: "after" }] };
+const WORD: AdfNode = { type: "text", text: "after" };
+/** What unmakes a marker inside its own paragraph: a second text beside it, or a word in its own text. */
+const spoiled = (left: Noise): Noise[] => [{ ...left, inline: [...left.inline, WORD] }, { ...left, before: "before " }, { ...left, after: " after" }];
+
+const AFTER: AdfNode = { type: "paragraph", content: [WORD] };
 const follower = fc.constantFrom<AdfNode>(AFTER, { type: "bulletList", content: [{ type: "listItem", content: [AFTER] }] });
 
 property(
@@ -100,6 +104,7 @@ property(
       if (!isDeepStrictEqual(noisy, description)) reach("noisy");
       const followed = { ...noisy, content: [...noisy.content, value.follower, ...value.noise.paragraphs] };
       assert.equal(jira.readMarker(followed), null);
+      for (const left of spoiled(value.noise)) assert.equal(jira.readMarker(edited(description, left)), null, "a marker with more text in its paragraph");
       reach("followed");
     }
   },
@@ -130,11 +135,13 @@ property("P5 the summary is one trimmed line of at most 255 code points, empty o
   assert.ok(!rawControl(summary), "a raw control in the summary");
   assert.ok(points(summary) <= SUMMARY_LIMIT, "a summary over the limit");
   assert.doesNotMatch(summary, /^ | $/, "a space at an end of the summary");
+  assert.doesNotMatch(summary, /\s\s/, "white space not collapsed");
   assert.equal(summary === "", isBlankTitle(value), "empty exactly for a blank title");
   reach(summary === "" ? "empty" : "non-empty");
-  // Only a long title passes the limit. It holds single spaces, so the cut and the trim leave 254 or 255.
+  // Only a long title passes the limit. It holds single spaces, so the trim after the cut takes one at most.
   if (points(value) > SUMMARY_LIMIT) {
-    assert.ok(value.startsWith(summary) && points(summary) >= SUMMARY_LIMIT - 1, "cut before the limit");
+    const kept = Array.from(value).slice(0, SUMMARY_LIMIT);
+    assert.equal(summary, (kept.at(-1) === " " ? kept.slice(0, -1) : kept).join(""), "cut at the limit");
     reach("cut at 255");
   }
 }, { floors: { empty: 0.1, "non-empty": 0.1, "cut at 255": 0.1 } });
@@ -173,13 +180,25 @@ property("P15 every action gives a work item that Jira accepts and the marker is
  *  nothing for a plain paragraph. */
 const structureOf = (line: string): string => /^(?:### .*|- \*\*[^*]*:\*\*|  - |<!-- failwise:key=)?/.exec(line)?.[0] ?? "";
 
+/** An ASCII punctuation character as the renderer writes a literal one: escaped, or an entity, with a
+ *  word joiner after it (work-tracking design, sections 8.3 and 19.1). */
+const LITERAL = new RegExp(`(?:\\\\[!-/:-@[-\`{-~]|&(?:amp|lt|gt);)${String.fromCodePoint(0x2060)}`, "g");
+/** The punctuation of a line that GitHub may read as markup. */
+const markupOf = (line: string): string => line.replaceAll(LITERAL, "").replaceAll(/[^!-/:-@[-`{-~]/g, "");
+/** Seven hexadecimal digits in a row, which GitHub links as a commit. The key and the marker, under
+ *  the reference, are written whole. */
+const commitLike = (body: string): boolean => /[0-9a-fA-F]{7}/.test(body.slice(0, body.indexOf("### Reference")));
+
 property("P16 text from the analysis changes no line's place in a GitHub body, nor its marker", drawnDocument("github"), (drawn, reach) => {
   const link = reportLink(drawn.doc);
   const twins = itemsOf(drawn.twin);
   itemsOf(drawn.doc).forEach((item, i) => {
     const body = github.renderBody(item);
     const lines = body.split("\n");
-    assert.deepEqual(lines.map(structureOf), github.renderBody(twins[i]).split("\n").map(structureOf));
+    const twinLines = github.renderBody(twins[i]).split("\n");
+    assert.deepEqual(lines.map(structureOf), twinLines.map(structureOf));
+    assert.deepEqual(lines.map(markupOf), twinLines.map(markupOf), "text that GitHub may read as markup");
+    assert.ok(!commitLike(body), "text that GitHub may link as a commit");
     assert.deepEqual(lines.filter(rawControl), [], "a line with a raw control");
     assert.deepEqual(body.match(/\]\([^)]*\)/g) ?? [], link === null ? [] : [`](${link})`], "the only link is the report's");
     assert.deepEqual(github.readMarker(body), markerOf(item));

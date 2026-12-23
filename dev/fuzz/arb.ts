@@ -226,8 +226,9 @@ const linkTo = (n: number): Link => ({ provider: "github", id: `I_${n}`, key: `o
 const plannedAction = fc
   .record({
     id: fc.oneof(fc.constantFrom("act-1", "act-2"), plainId),
-    // One word, since the design does not say whether the text hash trims the ends.
-    description: plainId,
+    // The text hash collapses white space. The ends hold none, since the design does not say
+    // whether the hash trims them.
+    description: fc.tuple(plainId, fc.constantFrom("", " ", "  ", "\t\n"), plainId).map((parts) => parts.join("")),
     status: actionStatus,
     linked: fc.oneof({ weight: 3, arbitrary: fc.constant(null) }, { weight: 2, arbitrary: fc.integer({ min: 1, max: LINKED_ITEMS }) }),
   })

@@ -150,12 +150,13 @@ export function utcDateOf(stamp: Stamp): string | null {
 }
 
 /** The refusal codes a listing may be answered with; empty when it is sound
- *  (Jira design, section 7, `listMarked`, and the grammars of section 5). The
- *  design does not say which fault decides when there are several. */
+ *  (Jira design, section 7: `listMarked`, and `read` for the grammar of an id;
+ *  section 5.1 for that of a key). The design does not say which fault decides
+ *  when there are several. */
 export function listingFaults({ count, entries }: Listing): ReadonlySet<string> {
   const incomplete = entries.length < count || new Set(entries.map(({ id }) => id)).size < entries.length;
   const unreadable = entries.some(({ id, key, description }) =>
-    !/^[1-9][0-9]*$/.test(id) || !/^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/.test(key) || description === "text" || description === "array");
+    !/^[1-9][0-9]*$/.test(id) || !/^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/.test(key) || !["none", "marked"].includes(description));
   return new Set([...(incomplete ? ["TRACKER_UNAVAILABLE"] : []), ...(unreadable ? ["TRACKER_REJECTED"] : [])]);
 }
 

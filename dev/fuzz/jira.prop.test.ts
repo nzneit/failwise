@@ -8,20 +8,21 @@ import { after } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import * as fc from "fast-check";
 import {
-  authStatus, body, count, created, epic, fakeAcli, HOST, jiraConfig, ok, project, status, TRACKED, viewed,
+  authStatus, body, count, created, epic, fakeAcli, HOST, jiraConfig, ok, project, status, TRACKED, viewed, workItem,
 } from "../../skills/fmea-software/scripts/tracker-acli.ts";
 import { ScriptError } from "../../skills/fmea-software/scripts/lib/codes.ts";
 import { checkSchema, loadSchema } from "../../skills/fmea-software/scripts/lib/schema.ts";
 import { actionRefs, buildItem } from "../../skills/fmea-software/scripts/lib/tracker/items.ts";
 import { jiraProvider } from "../../skills/fmea-software/scripts/lib/tracker/jira.ts";
 import type { Acli } from "../../skills/fmea-software/scripts/lib/tracker/jira.ts";
+import { renderDescription, renderSummary } from "../../skills/fmea-software/scripts/lib/tracker/jira-body.ts";
 import { CreatedWithFault } from "../../skills/fmea-software/scripts/lib/tracker/provider.ts";
-import type { Link, Observation, Provider } from "../../skills/fmea-software/scripts/lib/tracker/provider.ts";
+import type { Link, Observation, Provider, Target } from "../../skills/fmea-software/scripts/lib/tracker/provider.ts";
 import type { ProcessResult } from "../../skills/fmea-software/scripts/lib/tracker/spawn.ts";
 import type { TrackerConfig, TrackerStates } from "../../skills/fmea-software/scripts/lib/types.ts";
 import { drawnDocument, text } from "./arb.ts";
-import { crlf, drawnListing, entry, resolutionDate, script, scripted, trackerConfig, written } from "./arb-jira.ts";
-import type { Listing, Script } from "./arb-jira.ts";
+import { crlf, damagedScript, drawnListing, entry, goodButFor, resolutionDate, script, scripted, trackerConfig, written } from "./arb-jira.ts";
+import type { DamagedScript, Listing, Script } from "./arb-jira.ts";
 import { expectedCalls, expectedState, listingFaults, rawControl, terminalUnsafe, utcDateOf } from "./oracles.ts";
 import { property } from "./property.ts";
 
@@ -90,7 +91,44 @@ function showsControl(message: string, { stdout, stderr }: ProcessResult): boole
   return Array.from(stdout + stderr).some((ch) => terminalUnsafe(ch) && message.includes(`\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`));
 }
 
+function assertPrintable(message: string): void {
+  assert.ok(!terminalUnsafe(message), `a raw control in the message ${JSON.stringify(message)}`);
+  assert.ok(Array.from(message).length <= 2000, "a message over 2000 code points");
+}
+
+/** Four wrong shapes that a missing check would turn into a bare TypeError. The damage draws each of
+ *  them only now and then, so every run tries them. */
+const WRONG_SHAPES = [
+  goodButFor("project", ok({ key: "FAILW", issueTypes: [null] })),
+  goodButFor("view", ok(workItem("FAILW-5", "10015", { status: null, resolution: null, resolutiondate: null, description: null }))),
+  goodButFor("create", ok({ id: "10015", key: "FAILW-5", fields: null })),
+  goodButFor("create", ok(workItem("FAILW-5", "10015", {}))),
+];
+
+/** The branch of a value. The reason of a target that can take no item holds text of acli, so it is
+ *  held to the rule of a message (Jira design, end of section 7). */
+function branchOfValue(value: unknown): string {
+  const { no_create: reason } = value as Partial<Target>;
+  if (reason === undefined) return "accepted";
+  assertPrintable(reason);
+  return "no_create";
+}
+
 const REFUSALS = ["TRACKER_REJECTED", "TRACKER_UNAVAILABLE", "TRACKER_CONFIG"];
+
+/** The branch of a refusal, which is its code: only a create can fail on its file or half succeed. */
+function branchOfRefusal(refusal: ScriptError | CreatedWithFault, method: string, rootMissing: boolean): string {
+  const code = codeOf(refusal);
+  const allowed = method === "create" ? [...REFUSALS, "CreatedWithFault", ...(rootMissing ? ["IO_WRITE"] : [])] : REFUSALS;
+  assert.ok(allowed.includes(code), `${method} was refused with ${code}: ${refusal.message}`);
+  assertPrintable(refusal.message);
+  return code;
+}
+
+const anyScript: fc.Arbitrary<Pick<DamagedScript, "script"> & Partial<DamagedScript>> = fc.oneof(
+  { weight: 2, arbitrary: script.map((drawn) => ({ script: drawn })) },
+  { weight: 1, arbitrary: damagedScript },
+);
 const P1_ROOT = freshRoot();
 
 // The message clause is L15 of the design; the test "a failure whose stderr line holds an escape
@@ -98,30 +136,29 @@ const P1_ROOT = freshRoot();
 // most 200 code points" of tracker-jira.test.ts pins it.
 property(
   "P1 a method that rejects does so with a coded refusal whose message is safe to print",
-  fc.record({ script, rootMissing: fc.nat(3).map((n) => n === 3) }),
-  async ({ script: drawn, rootMissing }, reach) => {
+  fc.record({ answers: anyScript, rootMissing: fc.nat(3).map((n) => n === 3) }),
+  async ({ answers: { script: drawn, damaged }, rootMissing }, reach) => {
     const tempRoot = rootMissing ? join(P1_ROOT, "missing") : P1_ROOT;
     for (const [method, call] of Object.entries(METHODS)) {
       const { acli, given } = heard(scripted(drawn));
       const outcome = await outcomeOf(call(jiraProvider(PARENTED, acli, tempRoot)));
       if ("value" in outcome) {
-        reach("accepted");
+        reach(branchOfValue(outcome.value));
         continue;
       }
-      const { message } = outcome.refusal;
-      const code = codeOf(outcome.refusal);
-      const allowed = method === "create" ? [...REFUSALS, "CreatedWithFault", ...(rootMissing ? ["IO_WRITE"] : [])] : REFUSALS;
-      assert.ok(allowed.includes(code), `${method} was refused with ${code}: ${message}`);
-      assert.ok(!terminalUnsafe(message), `a raw control in the message ${JSON.stringify(message)}`);
-      assert.ok(Array.from(message).length <= 2000, "a message over 2000 code points");
+      const { refusal } = outcome;
+      const code = branchOfRefusal(refusal, method, rootMissing);
       reach(code);
-      if (given.some((answer) => showsControl(message, answer))) reach("control in the tracker text");
+      // Every other answer of the script is good, so this refusal is of the damaged one.
+      if (damaged !== undefined && code === "TRACKER_REJECTED") reach("damaged JSON refused");
+      if (given.some((answer) => showsControl(refusal.message, answer))) reach("control in the tracker text");
     }
     assert.deepEqual(readdirSync(P1_ROOT), [], "a folder left behind");
   },
   { floors: {
     accepted: 0.1, TRACKER_REJECTED: 0.025, TRACKER_UNAVAILABLE: 0.025, TRACKER_CONFIG: 0.025, IO_WRITE: 0.025, CreatedWithFault: 0.025, "control in the tracker text": 0.025,
-  } },
+    no_create: 0.025, "damaged JSON refused": 0.1,
+  }, examples: WRONG_SHAPES.map((answers) => ({ answers, rootMissing: false })) },
 );
 
 /** The one observation of a view, or `refused` when the read fails as section 8 of the Jira design says. */
@@ -234,28 +271,32 @@ property(
     assert.deepEqual(checkSchema(doc, SCHEMA), []);
     const { host = "", label, type = "Task", parent } = config;
     const key = `${config.project}-5`;
-    const auth = authStatus(host);
-    /** The value of one method, and what it asked acli. */
-    const asked = async <T>(answers: ProcessResult[], call: (provider: Provider) => Promise<T>): Promise<{ value: T; calls: string[][] }> => {
-      const { acli, calls } = fakeAcli(answers);
+    // The site is compared without regard to case (section 6 of the Jira design).
+    const auth = authStatus(host.toUpperCase());
+    /** The value of one method, what it asked acli, and the description files it gave it. */
+    const asked = async <T>(answers: ProcessResult[], call: (provider: Provider) => Promise<T>): Promise<{ value: T; calls: string[][]; files: string[] }> => {
+      const { acli, calls, files } = fakeAcli(answers);
       const value = await settled(call(jiraProvider(config, acli, P6_ROOT)));
       assert.deepEqual(calls.flat().filter((arg) => Array.from(arg).some((ch) => ch < " " || ch === String.fromCodePoint(0x7f))), [], "an argument with a control character");
-      return { value, calls: emptied(calls) };
+      return { value, calls, files };
     };
     const expected = expectedCalls(config);
     const described = await asked(
       [auth, project(config.project, [{ name: type, hierarchyLevel: 0, subtask: false }]), ...(parent === undefined ? [] : [epic(parent, "10013", config.project)])],
       (provider) => provider.describe(),
     );
-    assert.deepEqual(described.calls, expected.describe);
+    assert.deepEqual(emptied(described.calls), expected.describe);
     assert.equal(described.value.no_create, undefined);
     const listed = await asked([count(0), ok("[]")], (provider) => provider.listMarked());
-    assert.deepEqual(listed.calls, expected.list);
+    assert.deepEqual(emptied(listed.calls), expected.list);
     const link = { provider: "jira", id: "10015", key, url: `https://${host}/browse/${key}` } as const;
     const read = await asked([viewed(key)], (provider) => provider.read([link]));
-    assert.deepEqual(read.calls, expected.read);
-    const made = await asked([auth, created(key, "10015", { labels: [label], parent })], (provider) => provider.create(buildItem(doc, config, actionRefs(doc)[0])));
-    assert.deepEqual(made.calls, expected.create);
+    assert.deepEqual(emptied(read.calls), expected.read);
+    const item = buildItem(doc, config, actionRefs(doc)[0]);
+    const made = await asked([auth, created(key, "10015", { labels: [label], parent })], (provider) => provider.create(item));
+    assert.deepEqual(emptied(made.calls), expected.create);
+    assert.ok(made.calls[1].includes(`--summary=${renderSummary(item.content)}`), "the summary of the item");
+    assert.deepEqual(made.files.map((file) => JSON.parse(file) as unknown), [renderDescription(item)], "the description of the item");
     assert.deepEqual(made.value, link);
     reach("create");
     if (parent !== undefined) reach("create with a parent");
@@ -292,11 +333,16 @@ property("P7 an answer with CRLF line ends means what it means with line feeds",
   }
 }, { floors: { "same value": 0.1, "same refusal": 0.025 } });
 
-const DESCRIPTIONS: Record<Listing["entries"][number]["description"], unknown> = { none: null, marked: body, text: "failwise", array: [body] };
+const DESCRIPTIONS = { none: null, marked: body, text: "failwise", array: [body], paragraph: { type: "paragraph", content: [] } };
+
+/** An entry as the search answers it. `entry` gives null for a description it is not given. */
+function listed({ id, key, description }: Listing["entries"][number]): object {
+  return description === "absent" ? workItem(key, id, { labels: ["failwise"] }) : entry(id, key, DESCRIPTIONS[description]);
+}
 
 property("P8 a listing is complete and names each item once, or is refused", drawnListing, async ({ listing, faults, empty }, reach) => {
   const { entries } = listing;
-  const search = entries.length === 0 ? ok(empty) : ok(entries.map(({ id, key, description }) => entry(id, key, DESCRIPTIONS[description])));
+  const search = entries.length === 0 ? ok(empty) : ok(entries.map(listed));
   const outcome = await outcomeOf(jiraProvider(jiraConfig, fakeAcli([count(listing.count), search]).acli).listMarked());
   const codes = listingFaults(listing);
   if ("refusal" in outcome) {

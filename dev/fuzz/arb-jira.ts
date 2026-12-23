@@ -1,6 +1,7 @@
-// Generators of what acli can answer and of what a person can configure. Every
-// answer starts from a recorded form. The file repeats two one-line builders
-// that are local to a test file under the skill, which is not to change.
+// Generators of what acli can answer and of what a person can configure. An
+// answer starts from a recorded form, but for the few that stand for output acli
+// was never seen to give. The file repeats two one-line builders that are local
+// to a test file under the skill, which is not to change.
 
 import * as fc from "fast-check";
 import {
@@ -81,14 +82,15 @@ function damagedNode(value: object, steps: readonly number[], change: Change): u
 
 type Edit = (stdout: string) => string;
 
-const steps = fc.array(fc.nat(60), { maxLength: 5 });
-/** One node of the answer changed. The answer hangs under a key of its own, so its root can be the
- *  node, and an answer whose root is dropped says nothing. */
-const nodeDamage: fc.Arbitrary<Edit> = fc.tuple(steps, fc.constantFrom<Change>("drop", "null", "retype", "beside")).map(([path, change]) => (stdout) => {
-  if (stdout === "") return stdout;
-  const damaged = damagedNode({ answer: JSON.parse(stdout) as unknown }, [0, ...path], change) as { answer?: unknown };
-  return damaged.answer === undefined ? "" : JSON.stringify(damaged.answer);
-});
+/** One node of the answer changed, at most `depth` steps below its root. The answer hangs under a key
+ *  of its own, so its root can be the node, and an answer whose root is dropped says nothing. */
+function nodeDamage(depth: number, changes: readonly Change[]): fc.Arbitrary<Edit> {
+  return fc.tuple(fc.array(fc.nat(60), { maxLength: depth }), fc.constantFrom(...changes)).map(([path, change]) => (stdout) => {
+    if (stdout === "") return stdout;
+    const damaged = damagedNode({ answer: JSON.parse(stdout) as unknown }, [0, ...path], change) as { answer?: unknown };
+    return damaged.answer === undefined ? "" : JSON.stringify(damaged.answer);
+  });
+}
 const textDamage: fc.Arbitrary<Edit> = fc.oneof(
   // Between two code points, since no lone surrogate is drawn.
   fc.nat(400).map((at): Edit => (stdout) => Array.from(stdout).slice(0, at % (stdout.length + 1)).join("")),
@@ -123,13 +125,13 @@ function answers(good: ProcessResult, others: fc.Arbitrary<ProcessResult>, form:
   const compact = fc.oneof({ weight: 2, arbitrary: fc.constant(good) }, { weight: 1, arbitrary: others });
   const recorded = (r: fc.Arbitrary<ProcessResult>): fc.Arbitrary<ProcessResult> => (form === "json" ? printed(r) : r);
   const damaged = form === "json"
-    ? fc.oneof({ weight: 3, arbitrary: printed(edited(compact, nodeDamage)) }, { weight: 1, arbitrary: edited(printed(compact), textDamage) })
+    ? fc.oneof({ weight: 3, arbitrary: printed(edited(compact, nodeDamage(5, ["drop", "null", "retype", "beside"]))) }, { weight: 1, arbitrary: edited(printed(compact), textDamage) })
     : edited(compact, textDamage);
   // Cross-shrinking turns each answer that has no part in a failure into the good one.
   const answer = fc.oneof(
     { withCrossShrink: true },
     { weight: 10, arbitrary: recorded(fc.constant(good)) },
-    { weight: 6, arbitrary: recorded(others) },
+    { weight: 8, arbitrary: recorded(others) },
     { weight: 2, arbitrary: damaged },
     { weight: 1, arbitrary: failure },
     { weight: 1, arbitrary: arbitraryResult },
@@ -149,7 +151,7 @@ export const script: fc.Arbitrary<Script> = fc.record({
     { weight: 1, arbitrary: text.map((site) => authStatus(site.replaceAll(/\s/g, ""))) },
   ), "lines"),
   project: answers(project(), fc.oneof(
-    { weight: 3, arbitrary: either(project("OTHER")) },
+    { weight: 4, arbitrary: either(project("OTHER")) },
     { weight: 1, arbitrary: text.map((key) => project(key)) },
     { weight: 1, arbitrary: text.map((name) => project("FAILW", [{ ...TASK, name }])) },
     { weight: 1, arbitrary: either(project("FAILW", [...FAILW_TYPES, TASK]), failed("✗ Error: No project could be found with key 'FAILW'.")) },
@@ -173,6 +175,35 @@ export const script: fc.Arbitrary<Script> = fc.record({
     { weight: 1, arbitrary: either(created("OTHER-5", "10015", { parent: "FAILW-4" }), created("FAILW-5", "10015", { labels: ["FailWise"], parent: "FAILW-4" })) },
   ), "json"),
 });
+
+const only = (answer: ProcessResult): readonly ProcessResult[] => [answer];
+/** The keys of a JSON answer that sections 7 and 8 of the Jira design name, and no other. */
+const NAMED = {
+  project: ok({ key: "FAILW", issueTypes: [TASK] }),
+  parent: ok({ key: "FAILW-4", fields: { project: { key: "FAILW" }, issuetype: { hierarchyLevel: 1 } } }),
+  view: ok({ id: "10015", key: "FAILW-5", fields: { status: { name: "Done", statusCategory: { key: "done" } }, resolution: { name: "Done" }, resolutiondate: null, description: null } }),
+  search: ok([{ id: "10015", key: "FAILW-5", fields: { description: null } }]),
+  create: ok({ id: "10015", key: "FAILW-5", fields: { labels: ["failwise"], parent: { key: "FAILW-4" } } }),
+};
+
+/** A script whose answers are all good but for one, and the request it answers. */
+export interface DamagedScript { script: Script; damaged: CallKind }
+
+/** The script in which one request gets the given answer and every other a good one. */
+export function goodButFor(damaged: CallKind, answer: ProcessResult): DamagedScript {
+  const good: Script = {
+    auth: only(authStatus()), project: only(NAMED.project), parent: only(NAMED.parent), view: only(NAMED.view),
+    count: only(count(1)), search: only(NAMED.search), create: only(NAMED.create),
+  };
+  return { damaged, script: { ...good, [damaged]: only(answer) } };
+}
+
+/** One JSON answer has the wrong shape near its root and every other answer is good. In `script`
+ *  another bad answer has mostly decided the outcome before such a one is read, and the change falls
+ *  mostly on a key that nobody reads. */
+export const damagedScript: fc.Arbitrary<DamagedScript> = fc
+  .tuple(fc.constantFrom<keyof typeof NAMED>("project", "parent", "view", "search", "create"), nodeDamage(4, ["drop", "null", "retype"]))
+  .map(([damaged, edit]) => goodButFor(damaged, ok(edit(NAMED[damaged].stdout))));
 
 /** The two reserved hosts, each letter in either case. */
 const host = fc
@@ -245,8 +276,9 @@ export const resolutionDate: fc.Arbitrary<Stamp | string> = fc.oneof(
   { weight: 1, arbitrary: fc.oneof(text, fc.constantFrom("", "2026-10-07", "2026-10-07T00:50:25", "2026-10-07 00:50:25Z", "Wed, 07 Oct 2026 00:50:25 GMT")) },
 );
 
-/** A listing as drawn. The last two descriptions are of a kind Jira never gives. */
-export interface Listing { count: number; entries: readonly { id: string; key: string; description: "none" | "marked" | "text" | "array" }[] }
+/** A listing as drawn. Only the first two descriptions are of a kind Jira gives; `absent` is an
+ *  entry with no such key. */
+export interface Listing { count: number; entries: readonly { id: string; key: string; description: "none" | "marked" | "text" | "array" | "paragraph" | "absent" }[] }
 
 type Entry = Listing["entries"][number];
 type Fault = "short" | "repeated" | "outside the grammar" | "not a description";
@@ -265,7 +297,7 @@ const badIdentity = fc.oneof(
   fc.constantFrom("", "0", "010015", "-1", "1e4", " 10015", "10015 OR 1=1").map((id) => ({ id, key: "FAILW-5" })),
   fc.constantFrom("", "FAILW", "FAILW-0", "FAILW-05", "failw-5", "-1", "FAILW-5 ", "FAILW-5\n").map((key) => ({ id: "20001", key })),
 ).map((identity): Entry => ({ ...identity, description: "marked" }));
-const badDescription = fc.constantFrom<Entry["description"]>("text", "array").map((description): Entry => ({ id: "20002", key: "FAILW-5", description }));
+const badDescription = fc.constantFrom<Entry["description"]>("text", "array", "paragraph", "absent").map((description): Entry => ({ id: "20002", key: "FAILW-5", description }));
 
 /** The entries with the id of one of them a second time, under another key. */
 function withRepeat(entries: readonly Entry[], at: number): Entry[] {
