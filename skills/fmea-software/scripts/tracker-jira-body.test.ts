@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { isAdfDocument, readMarker, renderDescription, renderSummary } from "./lib/tracker/jira-body.ts";
 import type { AdfDoc, AdfMark, AdfNode } from "./lib/tracker/jira-body.ts";
 import { plain } from "./lib/tracker/text.ts";
-import { readFileSync } from "node:fs";
-import { actionRefs, buildItem, DONE_CLOSE, DONE_DECISION } from "./lib/tracker/items.ts";
-import { fixturePath, minimalDoc } from "./test-helpers.ts";
+import { actionRefs, buildItem } from "./lib/tracker/items.ts";
+import { DONE_CLOSE, DONE_DECISION } from "./lib/tracker/passages.ts";
+import { loadFixture, minimalDoc } from "./test-helpers.ts";
 import type { FmeaDocument, TrackerConfig } from "./lib/types.ts";
 import type { TrackedItem } from "./lib/tracker/provider.ts";
 
@@ -45,11 +45,9 @@ const doc = (...content: AdfNode[]): AdfDoc => ({ version: 1, type: "doc", conte
 const MARKER_TEXT = "failwise:key=a/b/c text=0123456789ab";
 const EXPECTED = { key: "a/b/c", text: "0123456789ab" };
 
-const FIXTURE = fixturePath("checkout-service.fmea.json");
-
 /** The description of the fixture's ch-2/act-1 under its own tracker configuration, made a Jira one. */
 function fixtureDescription(): AdfDoc {
-  const fixture = JSON.parse(readFileSync(FIXTURE, "utf8")) as FmeaDocument;
+  const fixture = loadFixture<FmeaDocument>("checkout-service.fmea.json");
   const ref = actionRefs(fixture).find((r) => r.key === "fmea-checkout-2026/ch-2/act-1");
   assert.ok(ref);
   return renderDescription(buildItem(fixture, { ...config, record_url: "https://acme.example/checkout-fmea.html" }, ref));

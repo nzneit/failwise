@@ -2,7 +2,9 @@
 
 import { createHash } from "node:crypto";
 import { ptr } from "../pointer.ts";
-import type { Action, Cause, Chain, Control, Element, Fn, FmeaDocument, Rating, TrackerConfig } from "../types.ts";
+import type { Action, Cause, Chain, Control, Element, Factor, FmeaDocument, Priority, Rating, Ratings, TrackerConfig } from "../types.ts";
+import { DONE_CLOSE, DONE_DECISION, DONE_OTHER, NO_CONTROL } from "./passages.ts";
+import type { Passage } from "./passages.ts";
 import type { Block, Section, TrackedItem } from "./provider.ts";
 
 export interface ActionRef { key: string; pointer: string; chain: Chain; action: Action; handoff: boolean }
@@ -60,24 +62,16 @@ function titleOf(description: string, fallback: string): string {
   return cut.join("") + "…";
 }
 
-function priorityFact(chain: Chain): string {
-  const { S, O, D } = chain.ratings;
-  const line = `${chain.priority.value} (S ${S.value}, O ${O.value}, D ${D.value})`;
+function priorityFact(ratings: Ratings, priority: Priority): string {
+  const { S, O, D } = ratings;
+  const line = `${priority.value} (S ${S.value}, O ${O.value}, D ${D.value})`;
   const provisional = [S, O, D].some((r) => r.review.status === "provisional");
   return provisional ? `${line}, resting on provisional ratings` : line;
 }
 
-/** The first passage of "Done when" for an action whose status is Decision pending. */
-export const DONE_DECISION = "This action is a decision. It is done when the decision is recorded where the action says. Then close this item.";
-/** The first passage of "Done when" for every other action. */
-export const DONE_OTHER = "Carry out the action above, then close this item.";
-/** The second passage of "Done when", on every item. */
-export const DONE_CLOSE = "A close as done proposes Completed in the analysis. A close as not done proposes Not Implemented. A person confirms each proposal. After a Completed, the chain can be rated again.";
-const NO_CONTROL = "The chain records no control.";
-
 const fact = (label: string, value: string): Block => ({ kind: "fact", label, value });
 const list = (label: string, items: string[]): Block => ({ kind: "list", label, items });
-const text = (words: string): Block => ({ kind: "text", text: words });
+const text = (words: Passage): Block => ({ kind: "text", text: words });
 
 /** An enum id as words: each "_" a space. */
 const words = (id: string): string => id.replaceAll("_", " ");
@@ -87,13 +81,13 @@ function elementFact(element: Element): string {
   return `${element.name} (${words(element.kind)}, ${words(element.boundary)}${security})`;
 }
 
-/** The function and the element of the chain. A missing one prints its id, and its dependent blocks are left out. */
+/** The function and the element of the chain. Validation refuses a document in which either does not resolve, so a miss here is a fault in the caller. */
 function whereSection(doc: FmeaDocument, chain: Chain): Section {
-  const fn: Fn | undefined = doc.functions.find((f) => f.id === chain.function);
-  if (fn === undefined) return { heading: "Where", blocks: [fact("Function", chain.function)] };
+  const fn = doc.functions.find((f) => f.id === chain.function);
+  if (fn === undefined) throw new Error(`buildItem: chain ${chain.id} names the function ${chain.function}, which the document does not hold`);
   const element = doc.elements.find((e) => e.id === fn.element);
-  const blocks = [fact("Element", element === undefined ? fn.element : elementFact(element)), fact("Function", fn.statement)];
-  blocks.push(fact("For whom", fn.for_whom));
+  if (element === undefined) throw new Error(`buildItem: function ${fn.id} names the element ${fn.element}, which the document does not hold`);
+  const blocks = [fact("Element", elementFact(element)), fact("Function", fn.statement), fact("For whom", fn.for_whom)];
   if (fn.conditions.length > 0) blocks.push(list("Conditions", fn.conditions));
   return { heading: "Where", blocks };
 }
@@ -103,10 +97,15 @@ function causeItem(cause: Cause): string {
   return tags.length === 0 ? cause.text : `${cause.text} (${tags.join(", ")})`;
 }
 
+/** The evidence words, then the ref when it says something: the schema lets a ref be empty. */
+function withRef(evidence: string, ref: string | undefined): string {
+  return ref === undefined || ref.trim() === "" ? evidence : `${evidence}, ${ref}`;
+}
+
 function controlItem(control: Control): string {
   const { kind, ref } = control.evidence;
-  const evidence = kind === "none" ? "no evidence" : ref === undefined ? `evidence: ${words(kind)}` : `evidence: ${words(kind)}, ${ref}`;
-  return `${control.kind}, ${control.status}: ${control.description} (${evidence})`;
+  const named = kind === "none" ? "no evidence" : `evidence: ${words(kind)}`;
+  return `${control.kind}, ${control.status}: ${control.description} (${withRef(named, ref)})`;
 }
 
 function failureSection(chain: Chain): Section {
@@ -130,22 +129,25 @@ function reviewOf(rating: Rating): string {
 }
 
 function ratingValue(rating: Rating): string {
-  const evidence = `evidence: ${words(rating.evidence_kind)}${rating.evidence_ref === undefined ? "" : `, ${rating.evidence_ref}`}`;
+  const evidence = withRef(`evidence: ${words(rating.evidence_kind)}`, rating.evidence_ref);
   return `${rating.rationale} (${evidence}; ${reviewOf(rating)})`;
 }
 
+const FACTORS: readonly Factor[] = ["S", "O", "D"];
+
+/** One fact per rating, labelled `<prefix><factor> <value>`. */
+function ratingFacts(ratings: Ratings, prefix: string): Block[] {
+  return FACTORS.map((f) => fact(`${prefix}${f} ${ratings[f].value}`, ratingValue(ratings[f])));
+}
+
+/** The chain's priority and ratings; then, on a chain rated again after a completed action, the post-action priority and ratings. */
 function prioritySection(chain: Chain): Section {
-  const { S, O, D } = chain.ratings;
-  return {
-    heading: "Priority",
-    blocks: [
-      fact("Chain priority", priorityFact(chain)),
-      fact("Table", chain.priority.table),
-      fact(`S ${S.value}`, ratingValue(S)),
-      fact(`O ${O.value}`, ratingValue(O)),
-      fact(`D ${D.value}`, ratingValue(D)),
-    ],
-  };
+  const blocks = [fact("Chain priority", priorityFact(chain.ratings, chain.priority)), fact("Table", chain.priority.table), ...ratingFacts(chain.ratings, "")];
+  const { post_ratings, post_priority } = chain;
+  if (post_ratings !== undefined && post_priority !== undefined) {
+    blocks.push(fact("Priority after actions", priorityFact(post_ratings, post_priority)), ...ratingFacts(post_ratings, "Post-action "));
+  }
+  return { heading: "Priority", blocks };
 }
 
 function staleValue(chain: Chain): string {
@@ -157,9 +159,9 @@ function actionSection(chain: Chain, action: Action): Section {
   const blocks = [fact("Owner", action.owner), fact("Target date", action.target_date), fact("Status when created", action.status)];
   if (chain.handoff !== undefined) blocks.push(fact("Threat-model handoff", chain.handoff.reason));
   if (chain.stale.flag) blocks.push(fact("Stale", staleValue(chain)));
-  const incident = action.source_incident ?? chain.source_incident;
-  if (incident !== undefined) blocks.push(fact("Source incident", incident));
-  const others = chain.actions.filter((a) => a !== action);
+  if (chain.source_incident !== undefined) blocks.push(fact("Chain seeded from incident", chain.source_incident));
+  if (action.source_incident !== undefined) blocks.push(fact("Action carried over from incident", action.source_incident));
+  const others = chain.actions.filter((a) => a.id !== action.id);
   if (others.length > 0) blocks.push(list("Other actions on this chain", others.map((a) => `${a.id}: ${a.status}`)));
   return { heading: "This action", blocks };
 }

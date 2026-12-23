@@ -29,6 +29,8 @@ Everything here is the skill's own behaviour, and nothing in it describes any tr
 - The item carries its key in a marker, which is how an item whose link was lost is found again. [skill-authored]
 - An item carries the action, where its chain sits, and the failure with its causes and controls. [skill-authored]
 - An item also carries the priority with each rating's rationale, the action's owner, date and status, what closes it, and a reference to the chain. [skill-authored]
+- On a chain with post-action ratings, an item also carries those ratings and the post-action priority. [skill-authored]
+- An item also carries the chain's threat-model handoff, stale mark and source incident, and the action's own source incident, where each exists. [skill-authored]
 - All of it is what `plan` shows and what `apply` publishes. [skill-authored]
 
 ## The rules
