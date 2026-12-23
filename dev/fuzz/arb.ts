@@ -1,13 +1,15 @@
-// Generators of the text, the ids and the documents an analysis can hold. It
-// draws no lone surrogate, no deep nesting and no text of great size (spec,
-// sections 6 and 16).
+// Generators of the text, the ids and the documents an analysis can hold, and
+// of the marked items a tracker can list for one. It draws no lone surrogate,
+// no deep nesting and no text of great size (spec, sections 6 and 16).
 //
 // The invisible characters are written by number, so that a reader can see which ones are drawn.
 
 import * as fc from "fast-check";
 import { jiraConfig } from "../../skills/fmea-software/scripts/tracker-acli.ts";
 import { minimalDoc } from "../../skills/fmea-software/scripts/test-helpers.ts";
-import type { FmeaDocument, TrackerConfig, TrackerProvider } from "../../skills/fmea-software/scripts/lib/types.ts";
+import type { Link, RemoteItem, Target } from "../../skills/fmea-software/scripts/lib/tracker/provider.ts";
+import type { Action, FmeaDocument, TrackerConfig, TrackerProvider } from "../../skills/fmea-software/scripts/lib/types.ts";
+import { expectedHash } from "./oracles.ts";
 
 const TEXT_LIMIT = 80;
 
@@ -132,11 +134,13 @@ const stale = fc.oneof(
   }, { requiredKeys: ["flag"] }),
 );
 
+const actionStatus = fc.constantFrom("Open", "Decision pending", "Implementation pending", "Completed", "Not Implemented");
+
 const action = fc.record({
   id: plainId,
   description,
   owner: hostile,
-  status: fc.constantFrom("Open", "Decision pending", "Implementation pending", "Completed", "Not Implemented"),
+  status: actionStatus,
   target_date: day,
   source_incident: hostile,
 }, { requiredKeys: ["id", "description", "owner", "status", "target_date"] });
@@ -204,3 +208,99 @@ export function drawnDocument(provider: TrackerProvider): fc.Arbitrary<DrawnDocu
     return { doc: written((drawnText) => drawnText), twin: written(() => "x") };
   });
 }
+
+/** A document and the marked items its tracker lists, each id once. */
+export interface PlanInput { doc: FmeaDocument; target: Target; marked: RemoteItem[] }
+
+const PLAN_TARGET: Target = { provider: "github", host: "github.com", project: "o/r", label: "failwise", visibility: "private", write_gap_ms: 1000 };
+
+const MOST_ITEMS = 8;
+/** A link names an item up to this number: few enough that two actions often link to one item, and
+ *  more than a short listing holds. */
+const LINKED_ITEMS = 4;
+
+/** The link to an item. Its key and its URL follow from its number, as they do in a tracker. */
+const linkTo = (n: number): Link => ({ provider: "github", id: `I_${n}`, key: `o/r#${n}`, url: `https://github.com/o/r/issues/${n}` });
+
+// An action id is unique only within its chain, so the ids of a few actions are often the same.
+const plannedAction = fc
+  .record({
+    id: fc.oneof(fc.constantFrom("act-1", "act-2"), plainId),
+    // One word, since the design does not say whether the text hash trims the ends.
+    description: plainId,
+    status: actionStatus,
+    linked: fc.oneof({ weight: 3, arbitrary: fc.constant(null) }, { weight: 2, arbitrary: fc.integer({ min: 1, max: LINKED_ITEMS }) }),
+  })
+  .map(({ linked, ...parts }): Action => {
+    const unlinked = { ...parts, owner: "team", target_date: "2026-11-01" };
+    return linked === null ? unlinked : { ...unlinked, tracker: { ...linkTo(linked), linked: "2026-10-02" } };
+  });
+
+const plannedChain = fc.record({
+  id: plainId,
+  actions: fc.uniqueArray(plannedAction, { maxLength: 3, selector: ({ id }) => id }),
+});
+
+const plannedDoc = fc
+  .record({ id: plainId, chains: fc.uniqueArray(plannedChain, { minLength: 1, maxLength: 3, selector: ({ id }) => id }) })
+  .map(({ id, chains }): FmeaDocument => {
+    const base = minimalDoc();
+    return { ...base, meta: { ...base.meta, id, tracker: TARGETS.github }, chains: chains.map((parts) => ({ ...base.chains[0], ...parts })) };
+  });
+
+/** What a marker names: an action of the document, a chain that is gone, the same chain and action
+ *  of another analysis, a key that is not three ids, or nothing. */
+type Named = "action" | "gone" | "foreign" | "short" | "none";
+
+/** What an item's marker is made from. `of` picks the action; `foreign` is another analysis's id, or
+ *  null for one that begins with the document's own; `current` gives the marker the action's hash. */
+interface DrawnMarker { named: Named; of: number; foreign: string | null; current: boolean }
+
+const markerNaming = (named: fc.Arbitrary<Named>): fc.Arbitrary<DrawnMarker> =>
+  fc.record({ named, of: fc.nat(8), foreign: fc.option(plainId, { freq: 2 }), current: fc.boolean() });
+
+function keyOf(meta: string, chain: string, action: string, { named, foreign }: DrawnMarker): string {
+  switch (named) {
+    case "foreign": return `${foreign === null || foreign === meta ? `${meta}-2` : foreign}/${chain}/${action}`;
+    case "gone": return `${meta}/gone/act-1`;
+    case "short": return `${meta}/x`;
+    default: return `${meta}/${chain}/${action}`;
+  }
+}
+
+/** The item of a number. In a document without actions, every marker is about an action that is gone. */
+function remoteItem({ meta, chains }: FmeaDocument, n: number, drawn: DrawnMarker): RemoteItem {
+  const link = linkTo(n);
+  if (drawn.named === "none") return { link, marker: null };
+  const actions = chains.flatMap(({ id, actions: own }) => own.map((one) => ({ chain: id, action: one.id, description: one.description })));
+  const named = actions[drawn.of % actions.length] ?? { chain: "gone", action: "act-1", description: "gone" };
+  return { link, marker: { key: keyOf(meta.id, named.chain, named.action, drawn), text: drawn.current ? expectedHash(named.description) : "000000000000" } };
+}
+
+const anyMarker = markerNaming(fc.oneof(
+  { weight: 2, arbitrary: fc.constant<Named>("action") },
+  { weight: 1, arbitrary: fc.constantFrom<Named>("gone", "foreign", "short", "none") },
+));
+
+/** Documents of one to three chains with up to three actions each, over every
+ *  status, linked, unlinked and two to one item; and listings that reach every
+ *  outcome and every finding. */
+export const planInput: fc.Arbitrary<PlanInput> = fc
+  .tuple(plannedDoc, fc.array(anyMarker, { maxLength: MOST_ITEMS }))
+  .map(([doc, markers]) => ({ doc, target: PLAN_TARGET, marked: markers.map((drawn, i) => remoteItem(doc, i + 1, drawn)) }));
+
+/** The input of a plan, its listing in another order, and its listing with items of another
+ *  analysis put among its own, which no action links to. */
+export interface PlanVariants { input: PlanInput; permuted: RemoteItem[]; widened: RemoteItem[]; added: number }
+
+/** Listings that the plan may not tell apart, but for the count of the added items. */
+export const planVariants: fc.Arbitrary<PlanVariants> = planInput.chain((input) => fc
+  .record({
+    permuted: fc.shuffledSubarray(input.marked, { minLength: input.marked.length }),
+    foreign: fc.array(fc.record({ at: fc.nat(MOST_ITEMS), drawn: markerNaming(fc.constant("foreign")) }), { maxLength: 3 }),
+  })
+  .map(({ permuted, foreign }) => {
+    const widened = [...input.marked];
+    foreign.forEach(({ at, drawn }, i) => { widened.splice(at, 0, remoteItem(input.doc, MOST_ITEMS + 1 + i, drawn)); });
+    return { input, permuted, widened, added: foreign.length };
+  }));

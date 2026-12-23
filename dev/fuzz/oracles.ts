@@ -1,7 +1,9 @@
 // What the designs say the right answer is, restated without the code under
 // test. It imports types from the skill, and nothing else from it.
 
-import type { ObservedState, TrackerConfig } from "../../skills/fmea-software/scripts/lib/types.ts";
+import { createHash } from "node:crypto";
+import type { RemoteItem } from "../../skills/fmea-software/scripts/lib/tracker/provider.ts";
+import type { ActionStatus, FmeaDocument, ObservedState, TrackerConfig } from "../../skills/fmea-software/scripts/lib/types.ts";
 import type { Listing, Stamp } from "./arb-jira.ts";
 
 type Fields = Record<string, unknown>;
@@ -171,5 +173,81 @@ export function expectedCalls(config: TrackerConfig): { describe: string[][]; li
     list: [[...search, "--count"], [...search, "--fields=description,labels", "--paginate", "--json"]],
     create: [auth, ["jira", "workitem", "create", `--project=${project}`, `--type=${type}`, "--summary=", `--label=${label}`, ...parentFlag, "--description-file=", "--json"]],
     read: [["jira", "workitem", "view", "10015", "--fields=status,resolution,resolutiondate,description", "--json"]],
+  };
+}
+
+/** The three parts of a marker key, or null when it is not three plain ids joined by `/`
+ *  (work-tracking design, section 5.1). */
+function keyParts(key: string): string[] | null {
+  const parts = key.split("/");
+  return parts.length === 3 && parts.every((part) => /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(part)) ? parts : null;
+}
+
+/** The text hash of a description (work-tracking design, section 5.1). The design does not say
+ *  whether the ends are trimmed. */
+export function expectedHash(description: string): string {
+  return createHash("sha256").update(description.replace(/\s+/g, " ")).digest("hex").slice(0, 12);
+}
+
+/** A finding of a plan: its kind, the key it names if any, and the items it is about. */
+export interface ExpectedFinding { kind: string; key?: string; urls: string[] }
+
+/** The findings in one order, each with the set of its urls sorted: the design gives neither order. */
+export function sortedFindings(findings: readonly ExpectedFinding[]): ExpectedFinding[] {
+  const sorted = findings.map((finding) => ({ ...finding, urls: [...new Set(finding.urls)].sort() }));
+  const rank = ({ kind, key = "", urls }: ExpectedFinding): string => [kind, key, ...urls].join(" ");
+  return sorted.sort((a, b) => (rank(a) < rank(b) ? -1 : 1));
+}
+
+interface PlannedWork { key: string; hash: string; status: ActionStatus; link?: { id: string; url: string } }
+
+function outcomeFor({ key, hash, status, link }: PlannedWork, ours: readonly RemoteItem[]): { key: string; outcome: string; text_changed?: boolean } {
+  if (link !== undefined) return { key, outcome: "linked" };
+  const carriers = ours.filter(({ marker }) => marker?.key === key);
+  if (carriers.length >= 2) return { key, outcome: "blocked" };
+  if (carriers.length === 1) return { key, outcome: "adopt", text_changed: carriers[0].marker?.text !== hash };
+  return { key, outcome: status === "Completed" || status === "Not Implemented" ? "skip" : "create" };
+}
+
+/** `duplicate` once for a key that two or more items of ours carry, and `orphan` for a single item
+ *  whose key belongs to no action without a link. */
+function findingsOfOurs(works: readonly PlannedWork[], ours: readonly RemoteItem[]): ExpectedFinding[] {
+  const waiting = works.filter(({ link }) => link === undefined).map(({ key }) => key);
+  return [...new Set(ours.flatMap(({ marker }) => (marker === null ? [] : [marker.key])))].flatMap((key) => {
+    const urls = ours.filter(({ marker }) => marker?.key === key).map(({ link }) => link.url);
+    if (urls.length >= 2) return [{ kind: "duplicate", key, urls }];
+    return waiting.includes(key) ? [] : [{ kind: "orphan", key, urls }];
+  });
+}
+
+/** `link-mismatch` for each action whose item, when it is listed, does not carry its key, and
+ *  `link-shared` once for each item that two or more actions link to. */
+function findingsOfLinks(works: readonly PlannedWork[], marked: readonly RemoteItem[]): ExpectedFinding[] {
+  const mismatched = works.flatMap(({ key, link }) => marked
+    .filter((item) => item.link.id === link?.id && item.marker?.key !== key)
+    .map((item) => ({ kind: "link-mismatch", key, urls: [item.link.url] })));
+  const links = works.flatMap(({ link }) => (link === undefined ? [] : [link]));
+  const shared = links
+    .filter(({ id }, i) => links.findIndex((other) => other.id === id) === i && links.filter((other) => other.id === id).length >= 2)
+    .map(({ url }) => ({ kind: "link-shared", urls: [url] }));
+  return [...mismatched, ...shared];
+}
+
+/** The outcome of each action in document order, and the findings, sorted, with
+ *  each one's urls sorted, by section 6.1 of the work-tracking design. */
+export function expectedPlan(
+  doc: FmeaDocument,
+  marked: readonly RemoteItem[],
+): { actions: { key: string; outcome: string; text_changed?: boolean }[]; findings: ExpectedFinding[] } {
+  const works = doc.chains.flatMap((chain) => chain.actions.map((action): PlannedWork => ({
+    key: `${doc.meta.id}/${chain.id}/${action.id}`, hash: expectedHash(action.description), status: action.status, link: action.tracker,
+  })));
+  const unclaimed = marked.filter((item) => !works.some(({ link }) => link?.id === item.link.id));
+  const analysisOf = ({ marker }: RemoteItem): string | undefined => (marker === null ? undefined : keyParts(marker.key)?.[0]);
+  const ours = unclaimed.filter((item) => analysisOf(item) === doc.meta.id);
+  const unmarked = unclaimed.filter((item) => analysisOf(item) === undefined).map(({ link }) => ({ kind: "unmarked", urls: [link.url] }));
+  return {
+    actions: works.map((work) => outcomeFor(work, ours)),
+    findings: sortedFindings([...findingsOfOurs(works, ours), ...unmarked, ...findingsOfLinks(works, marked)]),
   };
 }
