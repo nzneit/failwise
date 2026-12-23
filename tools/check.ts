@@ -4,7 +4,7 @@
 //   bun tools/check.ts         # a shell where only Bun is on PATH
 //
 // 1. types:    tsc -p tsconfig.json
-// 2. lint:     oxlint --type-aware --deny-warnings opencode skills tools dev/browser
+// 2. lint:     oxlint --type-aware --deny-warnings opencode skills tools dev/browser dev/fuzz
 // 3. analysis: fallow list --files --format json, then a bare fallow
 // 4. prose:    tools/check-prose.ts
 // 5. docs:     tools/check-docs.ts
@@ -16,8 +16,8 @@
 // The last two are repository scripts, not dev/node_modules tools, started the same way from the
 // root.
 // The verdict is each step's exit status and nothing else.
-// `fallow list` only proves that fallow analysed TypeScript under each of skills/, tools/ and
-// dev/browser/, since fallow exits 0 when it analyses nothing.
+// `fallow list` only proves that fallow analysed TypeScript under each of skills/, tools/,
+// dev/browser/ and dev/fuzz/, since fallow exits 0 when it analyses nothing.
 // Every step runs even after a failure.
 // Exit status 0 when all five pass, 1 otherwise.
 // It has three coded lines of its own: NODE (no Node 24.2 or later found), TOOLING and EMPTY.
@@ -31,7 +31,7 @@ import { defaultHost, findNode, MIN_LABEL, type Host } from "./lib/host.ts";
 
 const BIN = "dev/node_modules/.bin";
 const INSTALL = "run npm ci --prefix dev --ignore-scripts";
-const ANALYSED_FOLDERS = ["opencode", "skills", "tools", "dev/browser"] as const;
+const ANALYSED_FOLDERS = ["opencode", "skills", "tools", "dev/browser", "dev/fuzz"] as const;
 
 interface Context {
   root: string;
@@ -149,8 +149,8 @@ export function runChecks(root: string, host: Host, write = printLine, writeErro
   const version = `(node v${node.version.join(".")})`;
   write(`## types: tsc -p tsconfig.json ${version}`);
   const types = passes(ctx, "tsc", ["-p", "tsconfig.json"]);
-  write(`## lint: oxlint --type-aware --deny-warnings opencode skills tools dev/browser ${version}`);
-  const lint = passes(ctx, "oxlint", ["--type-aware", "--deny-warnings", "opencode", "skills", "tools", "dev/browser"], {
+  write(`## lint: oxlint --type-aware --deny-warnings opencode skills tools dev/browser dev/fuzz ${version}`);
+  const lint = passes(ctx, "oxlint", ["--type-aware", "--deny-warnings", "opencode", "skills", "tools", "dev/browser", "dev/fuzz"], {
     OXLINT_TSGOLINT_PATH: `${BIN}/tsgolint`,
   });
   write(`## analysis: fallow list --files --format json, then fallow ${version}`);

@@ -12,7 +12,7 @@ Node.js 24.2 or later must be on PATH; the scripts are TypeScript run directly b
 node tools/run-tests.ts
 ```
 
-This runs both suites under `node --test`: every `*.test.ts` under `skills/fmea-software/scripts/` and under `tools/`, with the globs expanded by the script. It fails when a suite has no test file or cannot be listed. `bun tools/run-tests.ts` also works and finds Node through nvm. Do not call `node --test <directory>` directly; that form is not the same on Node 24. Use the recursive glob, `node --test "tools/**/*.test.ts"`.
+This runs three suites under `node --test`: every `*.test.ts` under `skills/fmea-software/scripts/`, `tools/` and `dev/fuzz/`, with the globs expanded by the script. It fails when a suite has no test file or cannot be listed, or when fast-check is not installed. `dev/fuzz/` holds the property tests of the tracker code, run with a fixed seed; `--help` explains them. `bun tools/run-tests.ts` also works and finds Node through nvm. Do not call `node --test <directory>` directly; that form is not the same on Node 24. Use the recursive glob, `node --test "tools/**/*.test.ts"`.
 
 ## Static checks
 
