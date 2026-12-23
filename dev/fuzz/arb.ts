@@ -58,7 +58,7 @@ export const text: fc.Arbitrary<string> = fc.oneof(
 const ALPHANUMERIC = Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789");
 
 /** An id of 1 to 20 characters in the plain-id grammar of the schema. */
-const plainId: fc.Arbitrary<string> = fc
+export const plainId: fc.Arbitrary<string> = fc
   .tuple(fc.constantFrom(...ALPHANUMERIC), fc.string({ unit: fc.constantFrom(...ALPHANUMERIC, ".", "_", ":", "-"), maxLength: 19 }))
   .map(([first, rest]) => first + rest);
 

@@ -1,6 +1,9 @@
 // What the designs say the right answer is, restated without the code under
 // test. It imports types from the skill, and nothing else from it.
 
+import type { ObservedState, TrackerConfig } from "../../skills/fmea-software/scripts/lib/types.ts";
+import type { Listing, Stamp } from "./arb-jira.ts";
+
 type Fields = Record<string, unknown>;
 
 function isFields(value: unknown): value is Fields {
@@ -83,4 +86,90 @@ const ZERO_WIDTH_NO_BREAK_SPACE = String.fromCodePoint(0xfeff);
  *  (the fuzz-testing design, section 5, P5). */
 export function isBlankTitle(title: string): boolean {
   return Array.from(title).every((ch) => ch === ZERO_WIDTH_NO_BREAK_SPACE || /[\p{Cc}\p{Z}]/u.test(ch));
+}
+
+const within = (value: number, least: number, most: number): boolean => value >= least && value <= most;
+
+/** Whether the text holds a raw control or a bidi control: what no message may
+ *  show as it came from acli (Jira design, end of section 7). */
+export function terminalUnsafe(value: string): boolean {
+  const bidi = Array.from(value, (ch) => ch.codePointAt(0) ?? 0).some((code) => within(code, 0x202a, 0x202e) || within(code, 0x2066, 0x2069));
+  return bidi || rawControl(value);
+}
+
+/** The neutral state of an item, by the table of the Jira design, section 8. */
+export function expectedState(
+  category: string,
+  names: readonly string[],
+  lists: { done: readonly string[]; dropped: readonly string[] },
+): ObservedState | "refused" {
+  if (["new", "indeterminate", "undefined"].includes(category)) return "open";
+  if (category !== "done") return "refused";
+  const table = [["dropped", lists.dropped], ["done", lists.done]] as const;
+  return table.find(([, list]) => names.some((name) => list.includes(name)))?.[0] ?? "closed";
+}
+
+function daysIn(year: number, month: number): number {
+  if (month === 2) return year % 400 === 0 || (year % 4 === 0 && year % 100 !== 0) ? 29 : 28;
+  return [4, 6, 9, 11].includes(month) ? 30 : 31;
+}
+
+function isReal({ year, month, day, hour, minute, second, t, fraction, offset }: Stamp): boolean {
+  const date = within(month, 1, 12) && within(day, 1, daysIn(year, month));
+  const time = within(hour, 0, 23) && within(minute, 0, 59) && within(second, 0, 59);
+  const zone = "letter" in offset ? offset.letter === "Z" : within(offset.hour, 0, 23) && within(offset.minute, 0, 59);
+  return date && time && zone && t === "T" && fraction !== ".";
+}
+
+type CalendarDay = Pick<Stamp, "year" | "month" | "day">;
+
+function dayBefore({ year, month, day }: CalendarDay): CalendarDay {
+  if (day > 1) return { year, month, day: day - 1 };
+  return month > 1 ? { year, month: month - 1, day: daysIn(year, month - 1) } : { year: year - 1, month: 12, day: 31 };
+}
+
+function dayAfter({ year, month, day }: CalendarDay): CalendarDay {
+  if (day < daysIn(year, month)) return { year, month, day: day + 1 };
+  return month < 12 ? { year, month: month + 1, day: 1 } : { year: year + 1, month: 1, day: 1 };
+}
+
+/** The UTC date of a timestamp, or null when it is not a real one in the form
+ *  Jira writes. Computed from its own calendar (Jira design, section 8 as
+ *  amended; plan ruling R3). An offset is under a day, so UTC is on the day
+ *  written or on the one beside it, 0000-12-31 for the first of the years drawn. */
+export function utcDateOf(stamp: Stamp): string | null {
+  if (!isReal(stamp)) return null;
+  const { offset } = stamp;
+  const ahead = "letter" in offset ? 0 : (offset.hour * 60 + offset.minute) * (offset.sign === "-" ? -1 : 1);
+  const minutes = stamp.hour * 60 + stamp.minute - ahead;
+  const beside = minutes < 0 ? dayBefore(stamp) : dayAfter(stamp);
+  const { year, month, day } = within(minutes, 0, 24 * 60 - 1) ? stamp : beside;
+  return [String(year).padStart(4, "0"), String(month).padStart(2, "0"), String(day).padStart(2, "0")].join("-");
+}
+
+/** The refusal codes a listing may be answered with; empty when it is sound
+ *  (Jira design, section 7, `listMarked`, and the grammars of section 5). The
+ *  design does not say which fault decides when there are several. */
+export function listingFaults({ count, entries }: Listing): ReadonlySet<string> {
+  const incomplete = entries.length < count || new Set(entries.map(({ id }) => id)).size < entries.length;
+  const unreadable = entries.some(({ id, key, description }) =>
+    !/^[1-9][0-9]*$/.test(id) || !/^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/.test(key) || description === "text" || description === "array");
+  return new Set([...(incomplete ? ["TRACKER_UNAVAILABLE"] : []), ...(unreadable ? ["TRACKER_REJECTED"] : [])]);
+}
+
+/** Every request of each method, whole, for a configuration; the read is of the
+ *  item 10015. The summary and the path of the description file are left as
+ *  empty values (Jira design, sections 6 and 7; section 5.1 for the default type). */
+export function expectedCalls(config: TrackerConfig): { describe: string[][]; list: string[][]; create: string[][]; read: string[][] } {
+  const { project, label, type = "Task", parent } = config;
+  const auth = ["jira", "auth", "status"];
+  const search = ["jira", "workitem", "search", `--jql=project = "${project}" AND labels = "${label}"`];
+  const parentView = parent === undefined ? [] : [["jira", "workitem", "view", parent, "--fields=project,issuetype", "--json"]];
+  const parentFlag = parent === undefined ? [] : [`--parent=${parent}`];
+  return {
+    describe: [auth, ["jira", "project", "view", `--key=${project}`, "--json"], ...parentView],
+    list: [[...search, "--count"], [...search, "--fields=description,labels", "--paginate", "--json"]],
+    create: [auth, ["jira", "workitem", "create", `--project=${project}`, `--type=${type}`, "--summary=", `--label=${label}`, ...parentFlag, "--description-file=", "--json"]],
+    read: [["jira", "workitem", "view", "10015", "--fields=status,resolution,resolutiondate,description", "--json"]],
+  };
 }
