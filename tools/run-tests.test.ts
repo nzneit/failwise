@@ -4,7 +4,10 @@ import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compareVersions, defaultHost, findNode, MIN_VERSION, parseVersion, type DirEntry, type Host } from "./lib/host.ts";
-import { collectTests, runSuites, suiteEnv, SUITES } from "./run-tests.ts";
+import { collectTests, GATE, parseFlags, runSuites, suiteEnv, SUITES } from "./run-tests.ts";
+
+const FAST_CHECK = "/root/dev/node_modules/fast-check/package.json";
+const FUZZ_ENV = { FAILWISE_FUZZ_SEED: "20261007", FAILWISE_FUZZ_RUNS: "200" };
 
 function fakeHost(overrides: Partial<Host> & { calls?: string[][] }): Host {
   const calls = overrides.calls ?? [];
@@ -12,7 +15,7 @@ function fakeHost(overrides: Partial<Host> & { calls?: string[][] }): Host {
     execPath: "/fake/node",
     isNode: true,
     env: {},
-    exists: () => false,
+    exists: (path) => path === FAST_CHECK,
     listDir: () => [],
     listEntries: () => [],
     spawn: (command, args) => {
@@ -160,7 +163,7 @@ test("with only v24.1.0 installed findNode returns null and runSuites fails with
   assert.equal(findNode(host), null);
   const lines: string[] = [];
   const errors: string[] = [];
-  assert.equal(runSuites("/root", host, (line) => lines.push(line), (line) => errors.push(line)), 1);
+  assert.equal(runSuites("/root", host, {}, (line) => lines.push(line), (line) => errors.push(line)), 1);
   assert.deepEqual(lines, []);
   assert.deepEqual(errors, ["error NODE: no Node 24.2 or later found on PATH, in NVM_BIN, or under nvm's versions directory"]);
 });
@@ -176,27 +179,33 @@ test("runSuites spawns node --test once per suite with files, reports an empty s
   const errors: string[] = [];
   const host = fakeHost({
     calls,
-    listEntries: tree({ "/root/skills/fmea-software/scripts": ["x.ts"], "/root/tools": ["b.test.ts", "a.test.ts"] }),
+    listEntries: tree({ "/root/skills/fmea-software/scripts": ["x.ts"], "/root/tools": ["b.test.ts", "a.test.ts"], "/root/dev/fuzz": ["p.test.ts"] }),
     spawn: (command, args) => {
       calls.push([command, ...args]);
       if (args[0] === "--version") return { status: 0, stdout: "v24.17.0\n" };
       return { status: args.includes("tools/b.test.ts") ? 1 : 0 };
     },
   });
-  const status = runSuites("/root", host, (line) => lines.push(line), (line) => errors.push(line));
+  const status = runSuites("/root", host, {}, (line) => lines.push(line), (line) => errors.push(line));
   assert.equal(status, 1);
   const runs = calls.filter((call) => call[1] === "--test");
-  assert.deepEqual(runs, [["/fake/node", "--test", "tools/a.test.ts", "tools/b.test.ts"]]);
+  assert.deepEqual(runs, [
+    ["/fake/node", "--test", "tools/a.test.ts", "tools/b.test.ts"],
+    ["/fake/node", "--test", "dev/fuzz/p.test.ts"],
+  ]);
   assert.deepEqual(errors, ["error EMPTY: the skill suite ran nothing: no *.test.ts file under skills/fmea-software/scripts/"]);
-  assert.equal(lines.length, 1);
-  assert.match(lines[0], /^## tools: node --test over 2 file\(s\) under tools\/ \(node v24\.17\.0\)$/);
+  assert.deepEqual(lines, [
+    "## tools: node --test over 2 file(s) under tools/ (node v24.17.0)",
+    "## fuzz: node --test over 1 file(s) under dev/fuzz/ (node v24.17.0)",
+    "fuzz seed 20261007, 200 runs per property",
+  ]);
 });
 
 test("runSuites returns 1 and prints the coded line when no Node 24.2 or later is found", () => {
   const host = fakeHost({ isNode: false, execPath: "/bun", spawn: () => ({ status: null }) });
   const lines: string[] = [];
   const errors: string[] = [];
-  assert.equal(runSuites("/root", host, (line) => lines.push(line), (line) => errors.push(line)), 1);
+  assert.equal(runSuites("/root", host, {}, (line) => lines.push(line), (line) => errors.push(line)), 1);
   assert.deepEqual(lines, []);
   assert.deepEqual(errors, ["error NODE: no Node 24.2 or later found on PATH, in NVM_BIN, or under nvm's versions directory"]);
 });
@@ -210,40 +219,44 @@ test("runSuites launches each suite with the cleaned environment, and an empty s
   const errors: string[] = [];
   const host = fakeHost({
     env: { PATH: "/bin", NODE_TEST_CONTEXT: "child-v8" },
-    listEntries: tree({ "/root/skills/fmea-software/scripts": [], "/root/tools": ["a.test.ts"] }),
+    listEntries: tree({ "/root/skills/fmea-software/scripts": [], "/root/tools": ["a.test.ts"], "/root/dev/fuzz": ["p.test.ts"] }),
     spawn: (command, args, options) => {
       if (args[0] === "--version") return { status: 0, stdout: "v24.17.0\n" };
       envs.push(options.env);
       return { status: 0 };
     },
   });
-  assert.equal(runSuites("/root", host, () => {}, (line) => errors.push(line)), 1);
-  assert.deepEqual(envs, [{ PATH: "/bin" }]);
+  assert.equal(runSuites("/root", host, {}, () => {}, (line) => errors.push(line)), 1);
+  assert.deepEqual(envs, [{ PATH: "/bin" }, { PATH: "/bin", ...FUZZ_ENV }]);
   assert.deepEqual(errors, ["error EMPTY: the skill suite ran nothing: no *.test.ts file under skills/fmea-software/scripts/"]);
 });
 
-test("runSuites: a suite folder that cannot be listed is EMPTY with the reason, the other suite runs, exit 1", () => {
+test("runSuites: a suite folder that cannot be listed is EMPTY with the reason, the other suites run, exit 1", () => {
   const calls: string[][] = [];
   const errors: string[] = [];
-  const host = fakeHost({ calls, listEntries: tree({ "/root/tools": ["a.test.ts"] }) });
-  assert.equal(runSuites("/root", host, () => {}, (line) => errors.push(line)), 1);
+  const host = fakeHost({ calls, listEntries: tree({ "/root/tools": ["a.test.ts"], "/root/dev/fuzz": ["p.test.ts"] }) });
+  assert.equal(runSuites("/root", host, {}, () => {}, (line) => errors.push(line)), 1);
   assert.deepEqual(errors, [
     "error EMPTY: the skill suite ran nothing: skills/fmea-software/scripts/ could not be listed (ENOENT: no such file or directory, scandir '/root/skills/fmea-software/scripts')",
   ]);
-  assert.deepEqual(calls.filter((call) => call[1] === "--test"), [["/fake/node", "--test", "tools/a.test.ts"]]);
+  assert.deepEqual(calls.filter((call) => call[1] === "--test"), [
+    ["/fake/node", "--test", "tools/a.test.ts"],
+    ["/fake/node", "--test", "dev/fuzz/p.test.ts"],
+  ]);
 });
 
-test("runSuites with both suites empty spawns no suite, prints two EMPTY lines and exits 1", () => {
+test("runSuites with every suite empty spawns no suite, prints three EMPTY lines and exits 1", () => {
   const calls: string[][] = [];
   const lines: string[] = [];
   const errors: string[] = [];
-  const host = fakeHost({ calls, listEntries: tree({ "/root/skills/fmea-software/scripts": [], "/root/tools": ["lib/"], "/root/tools/lib": [] }) });
-  assert.equal(runSuites("/root", host, (line) => lines.push(line), (line) => errors.push(line)), 1);
+  const host = fakeHost({ calls, listEntries: tree({ "/root/skills/fmea-software/scripts": [], "/root/tools": ["lib/"], "/root/tools/lib": [], "/root/dev/fuzz": [] }) });
+  assert.equal(runSuites("/root", host, {}, (line) => lines.push(line), (line) => errors.push(line)), 1);
   assert.deepEqual(calls.filter((call) => call[1] === "--test"), []);
   assert.deepEqual(lines, []);
   assert.deepEqual(errors, [
     "error EMPTY: the skill suite ran nothing: no *.test.ts file under skills/fmea-software/scripts/",
     "error EMPTY: the tools suite ran nothing: no *.test.ts file under tools/",
+    "error EMPTY: the fuzz suite ran nothing: no *.test.ts file under dev/fuzz/",
   ]);
 });
 
@@ -254,31 +267,116 @@ test("runSuites end to end: real node --test over a temporary tree", () => {
     writeFileSync(join(root, "package.json"), '{"type": "module"}\n');
     writeFileSync(join(root, SUITES[0].dir, "pass.test.ts"), 'import { test } from "node:test";\ntest("ok", () => {});\n');
     writeFileSync(join(root, SUITES[1].dir, "pass.test.ts"), 'import { test } from "node:test";\ntest("ok", () => {});\n');
+    writeFileSync(join(root, SUITES[2].dir, "pass.test.ts"), 'import { test } from "node:test";\ntest("ok", () => {});\n');
+    mkdirSync(join(root, "dev", "node_modules", "fast-check"), { recursive: true });
+    writeFileSync(join(root, "dev", "node_modules", "fast-check", "package.json"), "{}\n");
     writeFileSync(join(root, SUITES[1].dir, "fail.test.ts"), 'import { test } from "node:test";\nimport assert from "node:assert/strict";\ntest("no", () => { assert.equal(1, 2); });\n');
     const quiet: Host = { ...defaultHost(), spawn: (command, args, options) => defaultHost().spawn(command, args, { ...options, stdio: "pipe" }) };
     const lines: string[] = [];
-    assert.equal(runSuites(root, quiet, (line) => lines.push(line), () => {}), 1);
-    assert.equal(lines.length, 2);
+    assert.equal(runSuites(root, quiet, {}, (line) => lines.push(line), () => {}), 1);
+    assert.equal(lines.length, 4);
     rmSync(join(root, SUITES[1].dir, "fail.test.ts"));
-    assert.equal(runSuites(root, quiet, () => {}, () => {}), 0);
+    assert.equal(runSuites(root, quiet, {}, () => {}, () => {}), 0);
     mkdirSync(join(root, SUITES[1].dir, "lib", "node_modules"), { recursive: true });
     writeFileSync(join(root, SUITES[1].dir, "lib", "node_modules", "pkg.test.ts"), 'import { test } from "node:test";\nimport assert from "node:assert/strict";\ntest("pkg", () => { assert.equal(1, 2); });\n');
     const before: string[] = [];
-    assert.equal(runSuites(root, quiet, (line) => before.push(line), () => {}), 0, "a test under node_modules is not run");
+    assert.equal(runSuites(root, quiet, {}, (line) => before.push(line), () => {}), 0, "a test under node_modules is not run");
     symlinkSync(join(root, SUITES[1].dir), join(root, SUITES[1].dir, "lib", "loop"));
     const after: string[] = [];
-    assert.equal(runSuites(root, quiet, (line) => after.push(line), () => {}), 0, "a link back to the suite folder is not followed");
+    assert.equal(runSuites(root, quiet, {}, (line) => after.push(line), () => {}), 0, "a link back to the suite folder is not followed");
     assert.deepEqual(after, before, "a link back to the suite folder adds no file");
     writeFileSync(join(root, SUITES[1].dir, "lib", "fails.test.ts"), 'import { test } from "node:test";\nimport assert from "node:assert/strict";\ntest("nested", () => { assert.equal(1, 2); });\n');
-    assert.equal(runSuites(root, quiet, () => {}, () => {}), 1, "a failing test in a subfolder fails the run");
+    assert.equal(runSuites(root, quiet, {}, () => {}, () => {}), 1, "a failing test in a subfolder fails the run");
     rmSync(join(root, SUITES[1].dir, "lib", "fails.test.ts"));
     rmSync(join(root, SUITES[0].dir, "pass.test.ts"));
     const errors: string[] = [];
-    assert.equal(runSuites(root, quiet, () => {}, (line) => errors.push(line)), 1, "an empty skill folder fails the run");
+    assert.equal(runSuites(root, quiet, {}, () => {}, (line) => errors.push(line)), 1, "an empty skill folder fails the run");
     assert.deepEqual(errors, [`error EMPTY: the skill suite ran nothing: no *.test.ts file under ${SUITES[0].dir}/`]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+const noDraw = (): number => assert.fail("no seed is to be drawn");
+
+test("parseFlags reads each flag", () => {
+  assert.deepEqual(parseFlags(["--suite=fuzz", "--runs=5000", "--seed=7"], noDraw), { suite: "fuzz", runs: 5000, seed: 7 });
+  assert.deepEqual(parseFlags([], noDraw), {});
+  assert.deepEqual(parseFlags(["--seed=random"], () => 42), { seed: 42 });
+  assert.deepEqual(parseFlags(["--runs=200", "--seed=0"], noDraw), { runs: 200, seed: 0 });
+  assert.deepEqual(parseFlags(["--suite=skill"], noDraw), { suite: "skill" });
+  assert.deepEqual(parseFlags(["--suite=tools"], noDraw), { suite: "tools" });
+  assert.deepEqual(parseFlags(["--seed=2147483647"], noDraw), { seed: 2147483647 });
+});
+
+/** The sentence parseFlags refuses these arguments with; the test fails when it accepts them. */
+function refusal(argv: string[]): string {
+  const flags = parseFlags(argv, () => 42);
+  assert.ok("usage" in flags, `${argv.join(" ")} is accepted`);
+  return flags.usage;
+}
+
+test("parseFlags refuses what it does not know", () => {
+  const unknown = ["--sed=5", "--help", "fuzz", "--suite=x", "--runs=5x", "--runs=199", "--runs=1e4", "--seed=-1", "--seed=2147483648", "--seed="];
+  for (const argument of unknown) {
+    assert.ok(refusal([argument]).includes(argument), argument);
+    assert.ok(refusal(["--suite=fuzz", argument]).includes(argument), `${argument} after a good flag`);
+  }
+});
+
+test("parseFlags refuses a fuzz flag that would do nothing", () => {
+  assert.ok(refusal(["--suite=tools", "--runs=5000"]).includes("--runs=5000"));
+  assert.ok(refusal(["--suite=skill", "--seed=1"]).includes("--seed=1"));
+  assert.ok(refusal(["--seed=random", "--suite=tools"]).includes("--seed=random"));
+});
+
+/** A machine with one test file in each suite; records what each started suite was given. */
+function fullHost(overrides: Partial<Host> = {}): { host: Host; started: { files: string[]; env: Record<string, string | undefined> | undefined }[] } {
+  const started: { files: string[]; env: Record<string, string | undefined> | undefined }[] = [];
+  const host = fakeHost({
+    env: { PATH: "/bin" },
+    listEntries: tree({ "/root/skills/fmea-software/scripts": ["s.test.ts"], "/root/tools": ["t.test.ts"], "/root/dev/fuzz": ["p.test.ts"] }),
+    spawn: (_command, args, options) => {
+      if (args[0] === "--version") return { status: 0, stdout: "v24.17.0\n" };
+      started.push({ files: args.slice(1), env: options.env });
+      return { status: 0 };
+    },
+    ...overrides,
+  });
+  return { host, started };
+}
+
+test("a missing fast-check fails closed: one FUZZ_DEPS line, the other suites run, exit 1", () => {
+  const { host, started } = fullHost({ exists: () => false });
+  const errors: string[] = [];
+  assert.equal(runSuites("/root", host, {}, () => {}, (line) => errors.push(line)), 1);
+  assert.deepEqual(errors, ["error FUZZ_DEPS: fast-check is not installed: run npm ci --prefix dev --ignore-scripts"]);
+  assert.deepEqual(started.map((run) => run.files), [["skills/fmea-software/scripts/s.test.ts"], ["tools/t.test.ts"]]);
+});
+
+test("--suite=tools needs no fast-check: only the tools suite starts, exit 0", () => {
+  const { host, started } = fullHost({ exists: () => false });
+  const errors: string[] = [];
+  assert.equal(runSuites("/root", host, { suite: "tools" }, () => {}, (line) => errors.push(line)), 0);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(started.map((run) => run.files), [["tools/t.test.ts"]]);
+});
+
+test("the fuzz child gets the gate's numbers whatever the shell holds, and the flags' numbers when given", () => {
+  assert.deepEqual(GATE, { seed: 20261007, runs: 200 });
+  const shell = { PATH: "/bin", FAILWISE_FUZZ_RUNS: "1", FAILWISE_FUZZ_SEED: "9" };
+  const gate = fullHost({ env: shell });
+  assert.equal(runSuites("/root", gate.host, {}, () => {}, () => {}), 0);
+  assert.deepEqual(gate.started[2].env, { PATH: "/bin", ...FUZZ_ENV });
+  const asked = fullHost({ env: shell });
+  assert.equal(runSuites("/root", asked.host, { runs: 5000, seed: 7 }, () => {}, () => {}), 0);
+  assert.deepEqual(asked.started[2].env, { PATH: "/bin", FAILWISE_FUZZ_SEED: "7", FAILWISE_FUZZ_RUNS: "5000" });
+});
+
+test("the seed is printed on a pass", () => {
+  const lines: string[] = [];
+  assert.equal(runSuites("/root", fullHost().host, {}, (line) => lines.push(line), () => {}), 0);
+  assert.ok(lines.includes("fuzz seed 20261007, 200 runs per property"), lines.join("\n"));
 });
 
 // Every tool ends with one `isEntry(import.meta)` check from lib/entry.ts, so that on Node 23.6 to

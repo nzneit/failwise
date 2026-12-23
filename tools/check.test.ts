@@ -8,13 +8,14 @@ import { runChecks } from "./check.ts";
 const ROOT = "/repo";
 const BIN = "dev/node_modules/.bin";
 const LIST = JSON.stringify({
-  file_count: 5,
+  file_count: 6,
   files: [
     "skills/fmea-software/assets/report-template.html",
     "skills/fmea-software/scripts/lib/args.ts",
     "opencode/index.ts",
     "tools/check.ts",
     "dev/browser/matrix.ts",
+    "dev/fuzz/property.ts",
   ],
 });
 
@@ -85,14 +86,14 @@ test("all five steps pass: five headings, each tool once in order, exit 0", () =
   assert.deepEqual(result.errors, []);
   assert.deepEqual(result.lines, [
     "## types: tsc -p tsconfig.json (node v24.17.0)",
-    "## lint: oxlint --type-aware --deny-warnings opencode skills tools dev/browser (node v24.17.0)",
+    "## lint: oxlint --type-aware --deny-warnings opencode skills tools dev/browser dev/fuzz (node v24.17.0)",
     "## analysis: fallow list --files --format json, then fallow (node v24.17.0)",
     "## prose: tools/check-prose.ts (node v24.17.0)",
     "## docs: tools/check-docs.ts (node v24.17.0)",
   ]);
   assert.deepEqual(toolCalls(calls), [
     "tsc -p tsconfig.json",
-    "oxlint --type-aware --deny-warnings opencode skills tools dev/browser",
+    "oxlint --type-aware --deny-warnings opencode skills tools dev/browser dev/fuzz",
     "fallow list --files --format json",
     "fallow",
     "tools/check-prose.ts",
@@ -208,7 +209,7 @@ test("fallow list prints something that is not its JSON file list: TOOLING, exit
 
 test("fallow list names no .ts file under tools/ while fallow exits 0: EMPTY, the bare fallow still runs, exit 1", () => {
   const calls: Call[] = [];
-  const list = JSON.stringify({ file_count: 3, files: ["skills/fmea-software/scripts/lib/args.ts", "opencode/index.ts", "dev/browser/matrix.ts"] });
+  const list = JSON.stringify({ file_count: 4, files: ["skills/fmea-software/scripts/lib/args.ts", "opencode/index.ts", "dev/browser/matrix.ts", "dev/fuzz/property.ts"] });
   const result = run(fakeHost({ calls, list }));
   assert.equal(result.status, 1);
   assert.deepEqual(result.errors, ["error EMPTY: fallow analysed no TypeScript file under tools/"]);
@@ -218,24 +219,41 @@ test("fallow list names no .ts file under tools/ while fallow exits 0: EMPTY, th
 });
 
 test("fallow list names no .ts file under skills/: EMPTY, exit 1", () => {
-  const list = JSON.stringify({ file_count: 3, files: ["opencode/index.ts", "tools/check.ts", "dev/browser/matrix.ts"] });
+  const list = JSON.stringify({ file_count: 4, files: ["opencode/index.ts", "tools/check.ts", "dev/browser/matrix.ts", "dev/fuzz/property.ts"] });
   const result = run(fakeHost({ list }));
   assert.equal(result.status, 1);
   assert.deepEqual(result.errors, ["error EMPTY: fallow analysed no TypeScript file under skills/"]);
 });
 
 test("fallow list names no .ts file under opencode/: EMPTY, exit 1", () => {
-  const list = JSON.stringify({ file_count: 3, files: ["skills/fmea-software/scripts/lib/args.ts", "tools/check.ts", "dev/browser/matrix.ts"] });
+  const list = JSON.stringify({ file_count: 4, files: ["skills/fmea-software/scripts/lib/args.ts", "tools/check.ts", "dev/browser/matrix.ts", "dev/fuzz/property.ts"] });
   const result = run(fakeHost({ list }));
   assert.equal(result.status, 1);
   assert.deepEqual(result.errors, ["error EMPTY: fallow analysed no TypeScript file under opencode/"]);
 });
 
 test("fallow list names no .ts file under dev/browser/: EMPTY, exit 1", () => {
-  const list = JSON.stringify({ file_count: 3, files: ["skills/fmea-software/scripts/lib/args.ts", "opencode/index.ts", "tools/check.ts"] });
+  const list = JSON.stringify({ file_count: 4, files: ["skills/fmea-software/scripts/lib/args.ts", "opencode/index.ts", "tools/check.ts", "dev/fuzz/property.ts"] });
   const result = run(fakeHost({ list }));
   assert.equal(result.status, 1);
   assert.deepEqual(result.errors, ["error EMPTY: fallow analysed no TypeScript file under dev/browser/"]);
+});
+
+test("fallow list names no .ts file under dev/fuzz/: EMPTY, exit 1", () => {
+  const list = JSON.stringify({ file_count: 4, files: ["skills/fmea-software/scripts/lib/args.ts", "opencode/index.ts", "tools/check.ts", "dev/browser/matrix.ts"] });
+  const result = run(fakeHost({ list }));
+  assert.equal(result.status, 1);
+  assert.deepEqual(result.errors, ["error EMPTY: fallow analysed no TypeScript file under dev/fuzz/"]);
+});
+
+// The fake list above cannot show that the type check and fallow are told about the folder.
+test("tsconfig.json includes dev/fuzz and .fallowrc.json names it as an entry", () => {
+  const root = join(import.meta.dirname, "..");
+  const read = (file: string): unknown => JSON.parse(readFileSync(join(root, file), "utf8"));
+  const tsconfig = read("tsconfig.json") as { include: string[] };
+  const fallow = read(".fallowrc.json") as { entry: string[] };
+  assert.ok(tsconfig.include.includes("dev/fuzz/**/*.ts"), tsconfig.include.join(" "));
+  assert.ok(fallow.entry.includes("dev/fuzz/*.ts"), fallow.entry.join(" "));
 });
 
 test("a list that holds only the HTML template is EMPTY for every folder", () => {
@@ -247,6 +265,7 @@ test("a list that holds only the HTML template is EMPTY for every folder", () =>
     "error EMPTY: fallow analysed no TypeScript file under skills/",
     "error EMPTY: fallow analysed no TypeScript file under tools/",
     "error EMPTY: fallow analysed no TypeScript file under dev/browser/",
+    "error EMPTY: fallow analysed no TypeScript file under dev/fuzz/",
   ]);
 });
 
