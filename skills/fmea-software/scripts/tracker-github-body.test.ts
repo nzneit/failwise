@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { literal, readMarker, renderBody, renderTitle } from "./lib/tracker/github-body.ts";
-import { actionRefs, buildItem, DONE_CLOSE, DONE_DECISION } from "./lib/tracker/items.ts";
-import { fixturePath, minimalDoc } from "./test-helpers.ts";
+import { actionRefs, buildItem } from "./lib/tracker/items.ts";
+import { DONE_CLOSE, DONE_DECISION } from "./lib/tracker/passages.ts";
+import { loadFixture, minimalDoc } from "./test-helpers.ts";
 import type { FmeaDocument, TrackerConfig } from "./lib/types.ts";
 import type { TrackedItem } from "./lib/tracker/provider.ts";
 
@@ -89,8 +90,7 @@ test("a body whose action begins with four spaces and whose cause holds two carr
   assert.ok(!lines[causes + 2].startsWith("  - "));
 });
 
-const FIXTURE = fixturePath("checkout-service.fmea.json");
-const fixture = (): FmeaDocument => JSON.parse(readFileSync(FIXTURE, "utf8")) as FmeaDocument;
+const fixture = (): FmeaDocument => loadFixture<FmeaDocument>("checkout-service.fmea.json");
 
 /** The body of the fixture's ch-2/act-1 under the fixture's own tracker configuration. */
 function fixtureBody(doc: FmeaDocument = fixture()): string {

@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { actionRefs, buildItem, DONE_CLOSE, DONE_DECISION, DONE_OTHER, itemKey, splitKey, textHash } from "./lib/tracker/items.ts";
+import { actionRefs, buildItem, itemKey, splitKey, textHash } from "./lib/tracker/items.ts";
+import { DONE_CLOSE, DONE_DECISION, DONE_OTHER, NO_CONTROL } from "./lib/tracker/passages.ts";
 import type { Block, Section, TrackedItem } from "./lib/tracker/provider.ts";
-import { clone, fixturePath, minimalDoc, rating } from "./test-helpers.ts";
+import { clone, loadFixture, minimalDoc, rating } from "./test-helpers.ts";
 import type { Action, FmeaDocument, TrackerConfig } from "./lib/types.ts";
 
 const config: TrackerConfig = { provider: "github", project: "o/r", label: "failwise" };
@@ -100,8 +100,7 @@ test("origin.version is the analysis's meta.version", () => {
   assert.equal(itemOf(doc).content.origin.version, 7);
 });
 
-const FIXTURE = fixturePath("checkout-service.fmea.json");
-const fixture = (): FmeaDocument => JSON.parse(readFileSync(FIXTURE, "utf8")) as FmeaDocument;
+const fixture = (): FmeaDocument => loadFixture<FmeaDocument>("checkout-service.fmea.json");
 
 /** The item of the action `actionId` on the chain `chainId` of `doc`. */
 function itemAt(doc: FmeaDocument, chainId: string, actionId: string): TrackedItem {
@@ -136,7 +135,7 @@ function listOf(item: TrackedItem, heading: string, label: string): string[] | u
 const labelsOf = (item: TrackedItem, heading: string): string[] =>
   sectionOf(item, heading).blocks.map((b) => (b.kind === "text" ? `text:${b.text}` : b.label));
 
-// The item has six sections: the five the builder holds, in this order, and the reference each
+// The item has five sections, which the builder holds in this order, and then the reference each
 // renderer writes from the origin.
 const HEADINGS = ["Where", "The failure", "Priority", "This action", "Done when"];
 
@@ -164,18 +163,13 @@ test("Where appends security-relevant when the flag is set, prints enum ids with
   assert.equal(factOf(itemOf(doc), "Where", "Element"), "Service (event stream, owned outside, security-relevant)");
 });
 
-test("Where prints the id when the function or the element is missing, leaves out the dependent blocks, and has no element id to print without the function", () => {
-  const noElement = docWith("do it");
-  noElement.functions[0].element = "gone";
-  noElement.functions[0].conditions = ["c"];
-  const a = itemOf(noElement);
-  assert.deepEqual(labelsOf(a, "Where"), ["Element", "Function", "For whom", "Conditions"]);
-  assert.equal(factOf(a, "Where", "Element"), "gone");
+test("buildItem throws on a chain whose function, or whose function's element, is not in the document, which validation refuses before any item is built", () => {
   const noFunction = docWith("do it");
   noFunction.chains[0].function = "fn-gone";
-  const b = itemOf(noFunction);
-  assert.deepEqual(labelsOf(b, "Where"), ["Function"]);
-  assert.equal(factOf(b, "Where", "Function"), "fn-gone");
+  assert.throws(() => itemOf(noFunction), /chain ch-1 names the function fn-gone/);
+  const noElement = docWith("do it");
+  noElement.functions[0].element = "gone";
+  assert.throws(() => itemOf(noElement), /names the element gone/);
 });
 
 test("The failure on the fixture: mode, trigger, three effects, causes with origins and two controls", () => {
@@ -195,7 +189,7 @@ test("The failure on the fixture: mode, trigger, three effects, causes with orig
   ]);
 });
 
-test("The failure: no trigger, the four cause suffixes, the three control evidence forms and the no-control text", () => {
+test("The failure: no trigger, the four cause suffixes, the control evidence forms, an empty ref included, and the no-control text", () => {
   const doc = docWith("do it");
   doc.chains[0].causes = [
     { text: "a", origin: "specification", adversarial: true },
@@ -210,12 +204,18 @@ test("The failure: no trigger, the four cause suffixes, the three control eviden
     { kind: "detection", description: "alert", status: "planned", evidence: { kind: "observed_incident", ref: "INC-1" } },
     { kind: "prevention", description: "guard", status: "existing", evidence: { kind: "estimate" } },
     { kind: "compensating", description: "fallback", status: "existing", evidence: { kind: "none" } },
+    { kind: "detection", description: "page", status: "existing", evidence: { kind: "none", ref: "INC-2: the page did not fire" } },
+    { kind: "detection", description: "log", status: "existing", evidence: { kind: "none", ref: "" } },
+    { kind: "detection", description: "trace", status: "existing", evidence: { kind: "estimate", ref: " " } },
   ];
   const controlled = itemOf(doc);
   assert.deepEqual(listOf(controlled, "The failure", "Controls"), [
     "detection, planned: alert (evidence: observed incident, INC-1)",
     "prevention, existing: guard (evidence: estimate)",
     "compensating, existing: fallback (no evidence)",
+    "detection, existing: page (no evidence, INC-2: the page did not fire)",
+    "detection, existing: log (no evidence)",
+    "detection, existing: trace (evidence: estimate)",
   ]);
   assert.ok(!labelsOf(controlled, "The failure").includes("text:The chain records no control."));
 });
@@ -239,10 +239,36 @@ test("the chain priority says it rests on provisional ratings when any of the th
   assert.equal(factOf(itemOf(doc), "Priority", "Chain priority"), "M (S 8, O 3, D 4), resting on provisional ratings");
 });
 
+test("Priority on the fixture's re-rated chain: the chain priority and ratings, then the priority after actions and the post-action ratings", () => {
+  const doc = fixture();
+  const item = itemAt(doc, "ch-3", "act-2");
+  const chain = doc.chains.find((c) => c.id === "ch-3");
+  assert.ok(chain?.post_ratings);
+  assert.deepEqual(labelsOf(item, "Priority"), ["Chain priority", "Table", "S 4", "O 5", "D 2", "Priority after actions", "Post-action S 4", "Post-action O 3", "Post-action D 2"]);
+  assert.equal(factOf(item, "Priority", "Chain priority"), "M (S 4, O 5, D 2)");
+  assert.ok(factOf(item, "Priority", "O 5")?.startsWith(chain.ratings.O.rationale));
+  assert.equal(factOf(item, "Priority", "Priority after actions"), "M (S 4, O 3, D 2)");
+  assert.equal(factOf(item, "Priority", "Post-action O 3"), `${chain.post_ratings.O.rationale} (evidence: test result, quote-age expiry suite; re-scored by A. Reviewer on 2026-09-03)`);
+  assert.deepEqual(labelsOf(itemAt(doc, "ch-3", "act-1"), "Priority"), labelsOf(item, "Priority"));
+});
+
+test("the priority after actions is absent without post ratings, and says it rests on provisional ratings when one of them is", () => {
+  const doc = docWith("do it");
+  assert.deepEqual(labelsOf(itemOf(doc), "Priority"), ["Chain priority", "Table", "S 8", "O 3", "D 4"]);
+  doc.chains[0].actions[0].status = "Completed";
+  doc.chains[0].post_ratings = { S: rating(8), O: rating(2, "provisional"), D: rating(4) };
+  doc.chains[0].post_priority = { value: "L", table: "priority-fmea-software-v1", rpn: 64 };
+  const item = itemOf(doc);
+  assert.deepEqual(labelsOf(item, "Priority"), ["Chain priority", "Table", "S 8", "O 3", "D 4", "Priority after actions", "Post-action S 8", "Post-action O 2", "Post-action D 4"]);
+  assert.equal(factOf(item, "Priority", "Chain priority"), "M (S 8, O 3, D 4)");
+  assert.equal(factOf(item, "Priority", "Priority after actions"), "L (S 8, O 2, D 4), resting on provisional ratings");
+  assert.equal(factOf(item, "Priority", "Post-action O 2"), "test rationale (evidence: estimate; provisional)");
+});
+
 test("Priority: the re-scored by X on D, the bare re-scored, and the authored forms, with an evidence ref", () => {
   const doc = docWith("do it");
   doc.chains[0].ratings.S = { value: 8, rationale: "r", evidence_kind: "test_result", evidence_ref: "suite-1", review: { status: "rescored", by: "A", date: "2026-09-03" } };
-  doc.chains[0].ratings.O = { value: 3, rationale: "r", evidence_kind: "observed_incident", review: { status: "rescored" } };
+  doc.chains[0].ratings.O = { value: 3, rationale: "r", evidence_kind: "observed_incident", evidence_ref: "", review: { status: "rescored" } };
   doc.chains[0].ratings.D = { value: 4, rationale: "r", evidence_kind: "estimate", review: { status: "authored", by: "B" } };
   const item = itemOf(doc);
   assert.equal(factOf(item, "Priority", "S 8"), "r (evidence: test result, suite-1; re-scored by A on 2026-09-03)");
@@ -276,17 +302,24 @@ test("This action: the handoff, the stale flag in its three forms, and the sourc
   chain.stale = { flag: true, reason: "element-changed", since_version: 3 };
   chain.source_incident = "INC-chain";
   chain.actions[0].source_incident = "INC-action";
-  assert.deepEqual(labelsOf(itemOf(doc), "This action"), ["Owner", "Target date", "Status when created", "Threat-model handoff", "Stale", "Source incident"]);
+  assert.deepEqual(labelsOf(itemOf(doc), "This action"), ["Owner", "Target date", "Status when created", "Threat-model handoff", "Stale", "Chain seeded from incident", "Action carried over from incident"]);
   chain.actions.push(action("act-2", "second"));
   const full = itemOf(doc);
-  assert.deepEqual(labelsOf(full, "This action"), ["Owner", "Target date", "Status when created", "Threat-model handoff", "Stale", "Source incident", "Other actions on this chain"]);
+  assert.deepEqual(labelsOf(full, "This action"), ["Owner", "Target date", "Status when created", "Threat-model handoff", "Stale", "Chain seeded from incident", "Action carried over from incident", "Other actions on this chain"]);
   assert.equal(factOf(full, "This action", "Threat-model handoff"), "an adversary can drive it");
   assert.equal(factOf(full, "This action", "Stale"), "element-changed since version 3");
-  assert.equal(factOf(full, "This action", "Source incident"), "INC-action");
+  assert.equal(factOf(full, "This action", "Chain seeded from incident"), "INC-chain");
+  assert.equal(factOf(full, "This action", "Action carried over from incident"), "INC-action");
   chain.stale = { flag: true };
   delete chain.actions[0].source_incident;
   assert.equal(factOf(itemOf(doc), "This action", "Stale"), "flagged");
-  assert.equal(factOf(itemOf(doc), "This action", "Source incident"), "INC-chain");
+  assert.equal(factOf(itemOf(doc), "This action", "Chain seeded from incident"), "INC-chain");
+  assert.equal(factOf(itemOf(doc), "This action", "Action carried over from incident"), undefined);
+  delete chain.source_incident;
+  chain.actions[0].source_incident = "INC-action";
+  assert.deepEqual(labelsOf(itemOf(doc), "This action"), ["Owner", "Target date", "Status when created", "Threat-model handoff", "Stale", "Action carried over from incident", "Other actions on this chain"]);
+  chain.source_incident = "INC-chain";
+  delete chain.actions[0].source_incident;
   chain.stale = { flag: true, reason: "control-removed" };
   assert.equal(factOf(itemOf(doc), "This action", "Stale"), "control-removed");
   chain.stale = { flag: false, reason: "control-removed" };
@@ -295,16 +328,26 @@ test("This action: the handoff, the stale flag in its three forms, and the sourc
   assert.deepEqual(labelsOf(itemOf(doc), "This action"), ["Owner", "Target date", "Status when created", "Other actions on this chain"]);
 });
 
+test("This action on the fixture's seeded chain: act-1 carries the chain's incident and its own, act-2 the chain's alone", () => {
+  const doc = fixture();
+  const first = itemAt(doc, "ch-8", "act-1");
+  assert.equal(factOf(first, "This action", "Chain seeded from incident"), "INC-2026-0314");
+  assert.equal(factOf(first, "This action", "Action carried over from incident"), "INC-2026-0314");
+  const second = itemAt(doc, "ch-8", "act-2");
+  assert.equal(factOf(second, "This action", "Chain seeded from incident"), "INC-2026-0314");
+  assert.equal(factOf(second, "This action", "Action carried over from incident"), undefined);
+});
+
 test("Done when: the decision passage on a Decision pending action, the other passage on an Open one, the close passage second", () => {
   assert.deepEqual(sectionOf(fixtureItem(), "Done when").blocks, [{ kind: "text", text: DONE_DECISION }, { kind: "text", text: DONE_CLOSE }]);
   assert.deepEqual(sectionOf(itemOf(docWith("do it")), "Done when").blocks, [{ kind: "text", text: DONE_OTHER }, { kind: "text", text: DONE_CLOSE }]);
   assert.equal(DONE_DECISION, "This action is a decision. It is done when the decision is recorded where the action says. Then close this item.");
   assert.equal(DONE_OTHER, "Carry out the action above, then close this item.");
-  assert.equal(DONE_CLOSE, "A close as done proposes Completed in the analysis. A close as not done proposes Not Implemented. A person confirms each proposal. After a Completed, the chain can be rated again.");
+  assert.equal(DONE_CLOSE, "A close as done proposes Completed in the analysis. A close as not done proposes Not Implemented. A close of any other kind proposes nothing, and a person chooses between the two. A person confirms each proposal. After a Completed, the chain can be rated again.");
 });
 
-test("every text block is a done passage or the no-control sentence, so analysis text never enters a text block", () => {
-  const allowed = new Set([DONE_DECISION, DONE_OTHER, DONE_CLOSE, "The chain records no control."]);
+test("every text block is one of the four passages, which the Passage type holds the builder to", () => {
+  const allowed = new Set([DONE_DECISION, DONE_OTHER, DONE_CLOSE, NO_CONTROL]);
   const doc = fixture();
   const items = [...actionRefs(doc).map((ref) => buildItem(doc, config, ref)), itemOf(docWith("do it"))];
   let seen = 0;
