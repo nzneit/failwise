@@ -24,7 +24,7 @@ It runs five checks in order: the TypeScript type check (`tsc`), the linter (`ox
 
 The prose ratchet compares `dev/skill-source/SKILL.md` and the reference files with `dev/prose-baseline.json`; it fails when a count rises, when a reference file is added, renamed or removed, or when it cannot read its input. Lower the baseline in the same commit with `node tools/check-prose.ts --write-baseline`.
 
-The documentation check enforces the seven-file documentation surface and the caps in `dev/docs-baseline.json`. Caps may only be lowered: `--write-baseline` refuses a raise, refuses to add or remove a path, and leaves the file unchanged on a refusal. Only the maintainer may raise a cap, in a separate reviewed commit.
+The documentation check enforces the eight-file documentation surface and the caps in `dev/docs-baseline.json`. Caps may only be lowered: `--write-baseline` refuses a raise, refuses to add or remove a path, and leaves the file unchanged on a refusal. Only the maintainer may raise a cap, in a separate reviewed commit.
 
 ## Browser checks
 

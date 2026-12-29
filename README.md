@@ -60,7 +60,7 @@ node skills/fmea-software/scripts/render.ts dev/fixtures/checkout-service.fmea.j
 
 ## Status
 
-failwise is pre-1.0 and experimental: until 1.0.0, a release may change the schema, the scales or [what a script refuses](docs/scripts.md#compatibility-between-versions). Version 0.13.1 passed the acceptance gate on Claude Opus 5.5 and Sonnet 5.5. Several earlier rounds failed.
+failwise is pre-1.0 and experimental: until 1.0.0, a release may change the schema, the scales or [what a script refuses](docs/scripts.md#compatibility-between-versions). Version 0.13.1 passed the acceptance gate on Claude Opus 5.5 and Sonnet 5.5. Several earlier rounds failed; see [the test rounds](docs/status.md).
 
 ### Known limitations
 
