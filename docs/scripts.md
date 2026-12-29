@@ -6,7 +6,7 @@ Every script refuses a document with one key twice in an object, with `IO_READ` 
 
 | Script | Flags and what it does | Refusals |
 |---|---|---|
-| `validate.ts <analysis.json>` | `--write`, `--table-file`. Runs the schema checks, invariants, priority recomputation and machine lints, and computes the quality score. `--write` replaces `computed` on a clean run. | Writes nothing on a finding; exits 2. |
+| `validate.ts <analysis.json>` | `--write`, `--table-file`. Runs the schema checks, invariants, priority recomputation and machine lints, and computes the quality score. `--write` replaces `computed` when there is no error. A lint, a blocker included, is recorded and is not an error. | Writes nothing on an error; exits 2. |
 | `priority.ts <analysis.json> --write` | `--table-file`, `--change-table`. Writes each row's `priority` from its `ratings` and `post_priority` from `post_ratings`, and records the loaded table's id in a document holding none. | `TABLE_ID_MISMATCH` for another table; `USAGE` for `--change-table` with no recorded table or the loaded one. |
 | `render.ts <analysis.json> --out <report.html>` | `--force`, `--table-file`. Runs `validate.ts`'s checks and renders one self-contained HTML file; `--force` overwrites. Prints one line counting provisional ratings against all ratings. | Everything `validate.ts` refuses, and `COMPUTED_MISSING`, `COMPUTED_STALE`, `IO_EXISTS`, `VOCABULARY_READ`. |
 | `track.ts plan\|apply\|refresh <analysis.json>` | `--table-file`. `plan` writes nothing and prints the plan with its digest. `apply --plan <digest>` takes `--only <key>,<key>` and `--public-ok`, and writes each link into the action. `refresh [--write]` reads each linked item and proposes; never changes a status. | `TRACKER_PLAN` for a stale digest, `TRACKER_PUBLIC` for a public or unknown-visibility target without `--public-ok`, `TRACKER_CONFIG`, `TRACKER_UNAVAILABLE`, `TRACKER_REJECTED`. |
@@ -22,7 +22,7 @@ Pass the same `--table-file` to `priority.ts`, `validate.ts`, `render.ts` and `t
 
 ## Compatibility between versions
 
-**Policy.** Before 1.0.0 nothing in this section is a promise: a release may move the schema id, bump the scales version or change what a script refuses, and the skill's update mode migrates what a migration was written for. Since 0.7.0 each optional addition has kept the schema id, and an earlier plugin refuses the newer document, so people sharing a document share the plugin version. What 1.0.0 will promise is not yet defined. The history below records what each release did.
+**Policy.** Before 1.0.0 nothing in this section is a promise: a release may move the schema id, bump the scales version or change what a script refuses, and the skill's update mode migrates what a migration was written for. Since 0.7.0 each optional addition has kept the schema id, and an earlier plugin refuses the newer document, so people sharing a document share the plugin version.
 
 Version 0.3.0 moved the analysis to schema v2: every element carries a boundary and a security flag, replacing the `external_dependency` and `security_component` kinds. `validate.ts`, `render.ts` and `track.ts` refuse a document written against 0.2.x or earlier with `KIND_LEGACY`; the skill's update mode migrates it.
 

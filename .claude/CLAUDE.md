@@ -1,6 +1,6 @@
 # Working in this repo
 
-This repo is the failwise Claude Code plugin, holding one skill, `skills/fmea-software/`. The design is [`docs/design.md`](docs/design.md); read it before changing anything.
+This repo is the failwise Claude Code plugin, holding one skill, `skills/fmea-software/`. The design is [`docs/design.md`](../docs/design.md); read it before changing anything.
 
 ## Before every commit
 
