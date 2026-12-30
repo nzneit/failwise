@@ -7,7 +7,7 @@
       "words": 1000
     },
     "README.md": {
-      "words": 1500
+      "words": 1300
     },
     "docs/design.md": {
       "lines": 450,
@@ -16,6 +16,10 @@
     "docs/scripts.md": {
       "lines": 40,
       "words": 1100
+    },
+    "docs/status.md": {
+      "lines": 20,
+      "words": 300
     },
     "docs/style.md": {
       "lines": 60,

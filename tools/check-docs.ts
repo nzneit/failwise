@@ -8,7 +8,7 @@
 // whatever its extension. `.github/pull_request_template.md` and the tagged skill source under
 // `dev/skill-source/` are the exclusions; the source is skill text, as `skills/` is, not
 // documentation.
-// Seven paths are allowlisted; any other in-scope tracked path fails whatever its size.
+// Eight paths are allowlisted; any other in-scope tracked path fails whatever its size.
 // `dev/docs-baseline.json` stores the caps, not the measurements, and is seeded by hand.
 // `--write-baseline` may only lower a cap, never raise one, and never creates or reshapes the file.
 // Exit 1 on a violation, 3 when the baseline or the tracked list cannot be read.
@@ -27,6 +27,7 @@ export const ALLOWLIST = [
   "README.md",
   "docs/design.md",
   "docs/scripts.md",
+  "docs/status.md",
   "docs/style.md",
   "docs/tracking.md",
 ] as const;

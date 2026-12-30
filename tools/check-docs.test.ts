@@ -12,11 +12,12 @@ const SEED = {
     "README.md": { words: 1200 },
     "docs/design.md": { lines: 450, words: 3200 },
     "docs/scripts.md": { lines: 40, words: 900 },
+    "docs/status.md": { lines: 30, words: 300 },
     "docs/style.md": { lines: 60, words: 1000 },
     "docs/tracking.md": { lines: 70, words: 700 },
   },
-  totalLines: 660,
-  totalWords: 8700,
+  totalLines: 690,
+  totalWords: 9000,
 };
 
 function words(n: number): string {
@@ -27,7 +28,7 @@ function lines(n: number): string {
   return "word\n".repeat(n);
 }
 
-/** The seven allowlisted files, one word and one line each. */
+/** The eight allowlisted files, one word and one line each. */
 function cleanFiles(): Record<string, string> {
   return Object.fromEntries(ALLOWLIST.map((path) => [path, "word\n"]));
 }
@@ -99,11 +100,11 @@ function run(
   return { status, lines, errors };
 }
 
-test("seven allowlisted files within caps: exit 0 and one summary line", () => {
+test("eight allowlisted files within caps: exit 0 and one summary line", () => {
   const result = run(fakeHost());
   assert.equal(result.status, 0);
   assert.deepEqual(result.errors, []);
-  assert.deepEqual(result.lines, ["## docs: 7 files, 7 words, 4 lines in docs/"]);
+  assert.deepEqual(result.lines, ["## docs: 8 files, 8 words, 5 lines in docs/"]);
 });
 
 test("an unlisted Markdown file outside skills/ fails and names the path", () => {
@@ -138,12 +139,13 @@ test("the total over its word budget fails", () => {
     "README.md": words(1200),
     "docs/design.md": words(3200),
     "docs/scripts.md": words(900),
+    "docs/status.md": words(1),
     "docs/style.md": words(1000),
     "docs/tracking.md": words(700),
   };
   const result = run(fakeHost({ files, baseline }));
   assert.equal(result.status, 1);
-  assert.ok(result.errors.includes("error DOCS: total words 8700, above the budget of 8600"));
+  assert.ok(result.errors.includes("error DOCS: total words 8701, above the budget of 8600"));
 });
 
 test("the total over its line budget fails", () => {
@@ -157,7 +159,7 @@ test("the total over its line budget fails", () => {
   };
   const result = run(fakeHost({ files, baseline }));
   assert.equal(result.status, 1);
-  assert.ok(result.errors.includes("error DOCS: total lines 620, above the budget of 500"));
+  assert.ok(result.errors.includes("error DOCS: total lines 621, above the budget of 500"));
 });
 
 test("a docs/ subdirectory fails", () => {
@@ -220,8 +222,8 @@ test("--write-baseline lowers every cap to the measurement", () => {
   const written = JSON.parse(host.written[0].text) as typeof SEED;
   assert.deepEqual(written.files["docs/design.md"], { lines: 1, words: 1 });
   assert.deepEqual(written.files["README.md"], { words: 1 });
-  assert.equal(written.totalWords, 7);
-  assert.equal(written.totalLines, 4);
+  assert.equal(written.totalWords, 8);
+  assert.equal(written.totalLines, 5);
   assert.ok(host.written[0].text.endsWith("\n"));
 });
 
